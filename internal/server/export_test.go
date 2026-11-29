@@ -267,6 +267,7 @@ var (
 var (
 	GetClusterFiltersFromQuery = getClusterFiltersFromQuery
 	AbortMCPError              = abortMCPError
+	AbortForbidden             = abortForbidden
 )
 
 type (
@@ -342,3 +343,27 @@ func (m *instance) NewClusterAccessChecker(user string, groups []string) *cluste
 func (c *clusterAccessChecker) CanGet(cluster *corev1.ObjectReference) (bool, error) {
 	return c.canGet(cluster)
 }
+
+// GetClassifiers exposes getClassifiers for tests: both kinds are listable, so what is left out is decided
+// by the clusters the user can get.
+func (m *instance) GetClassifiers(ctx context.Context, user string, groups []string,
+	filters *classifierFilters) (ClassifierSummaries, error) {
+
+	return m.getClassifiers(ctx, true, true, user, groups, filters)
+}
+
+// TestInstance exposes instance for tests.
+type TestInstance = instance
+
+func (c *clusterAccessChecker) CanGetCluster(clusterNamespace, clusterName string,
+	clusterType libsveltosv1beta1.ClusterType) (bool, error) {
+
+	return c.canGetCluster(clusterNamespace, clusterName, clusterType)
+}
+
+var VisibleEventTriggers = visibleEventTriggers
+
+var GetEventData = getEventData
+
+// EventFilters exposes eventFilters for tests.
+type EventFilters = eventFilters

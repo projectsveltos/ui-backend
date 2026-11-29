@@ -106,14 +106,14 @@ var (
 		canListAll, err := manager.canListCAPIClusters(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		clusters, err := manager.GetManagedCAPIClusters(c.Request.Context(), canListAll, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -161,14 +161,14 @@ var (
 		canListAll, err := manager.canListSveltosClusters(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		clusters, err := manager.GetManagedSveltosClusters(c.Request.Context(), canListAll, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -215,12 +215,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -275,12 +275,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -337,12 +337,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -396,12 +396,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -434,21 +434,21 @@ var (
 		canListClusterProfiles, err := manager.canListClusterProfiles(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		canListProfiles, err := manager.canListProfiles(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		profiles, err := manager.GetProfiles(c.Request.Context(), canListClusterProfiles, canListProfiles, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -515,12 +515,12 @@ var (
 
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 		if !canGetResource {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("user does not have permission to access resource. URI: %s", c.Request.URL))
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this resource"))
+			abortForbidden(c, "no permissions to access this resource")
 			return
 		}
 
@@ -581,14 +581,21 @@ var (
 		canListEventTriggers, err := manager.canListEventTriggers(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		eventTriggers, err := manager.getEventTriggers(c.Request.Context(), canListEventTriggers, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get eventTriggers %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+
+		eventTriggers, err = visibleEventTriggers(eventTriggers, manager.newClusterAccessChecker(user, groups))
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -635,7 +642,7 @@ var (
 		canListEventTriggers, err := manager.canListEventTriggers(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -643,12 +650,12 @@ var (
 			canGetEventTrigger, err := manager.canGetEventTrigger(eventTriggerName, user, groups)
 			if err != nil {
 				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-				_ = c.AbortWithError(http.StatusUnauthorized, err)
+				_ = c.AbortWithError(http.StatusInternalServerError, err)
 				return
 			}
 			if !canGetEventTrigger {
 				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("user does not have permission to access resource. URI: %s", c.Request.URL))
-				_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this eventTrigger"))
+				abortForbidden(c, "no permissions to access this eventTrigger")
 				return
 			}
 		}
@@ -656,28 +663,28 @@ var (
 		canListAll, err := manager.canListCAPIClusters(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		capiClusters, err := manager.GetManagedCAPIClusters(c.Request.Context(), canListAll, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		canListAll, err = manager.canListSveltosClusters(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		sveltosClusters, err := manager.GetManagedSveltosClusters(c.Request.Context(), canListAll, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -726,7 +733,7 @@ var (
 		canListEventTriggers, err := manager.canListEventTriggers(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -734,11 +741,11 @@ var (
 			canGetEventTrigger, err := manager.canGetEventTrigger(eventTriggerName, user, groups)
 			if err != nil {
 				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-				_ = c.AbortWithError(http.StatusUnauthorized, err)
+				_ = c.AbortWithError(http.StatusInternalServerError, err)
 				return
 			}
 			if !canGetEventTrigger {
-				_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this eventTrigger"))
+				abortForbidden(c, "no permissions to access this eventTrigger")
 				return
 			}
 		}
@@ -746,11 +753,11 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -790,14 +797,14 @@ var (
 		canListClassifiers, err := manager.canListClassifiers(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		canListManagementClusterClassifiers, err := manager.canListManagementClusterClassifiers(user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -805,7 +812,7 @@ var (
 			canListManagementClusterClassifiers, user, groups, filters)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get classifiers %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -866,7 +873,7 @@ var (
 		}
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
@@ -879,17 +886,17 @@ var (
 			}
 			if err != nil {
 				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-				_ = c.AbortWithError(http.StatusUnauthorized, err)
+				_ = c.AbortWithError(http.StatusInternalServerError, err)
 				return
 			}
 			if !canGet {
 				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("user does not have permission to access resource. URI: %s", c.Request.URL))
-				_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this classifier"))
+				abortForbidden(c, "no permissions to access this classifier")
 				return
 			}
 		}
 
-		details, err := manager.GetClassifierDetails(c.Request.Context(), name, classifierType)
+		details, err := manager.GetClassifierDetails(c.Request.Context(), name, classifierType, user, groups)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get classifier details. %s: %v", c.Request.URL, err))
 			_ = c.AbortWithError(http.StatusInternalServerError, err)
@@ -909,7 +916,13 @@ var (
 			return
 		}
 
-		result, err := mcpclient.CheckInstallation(c.Request.Context(), getMCPServerURL(), ginLogger)
+		token, err := getTokenFromAuthorizationHeader(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		result, err := mcpclient.CheckInstallation(c.Request.Context(), getMCPServerURL(), token, ginLogger)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to check installation status: %v", err))
 			abortMCPError(c, err)
@@ -974,12 +987,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, clusterName, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -992,12 +1005,12 @@ var (
 
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 		if !canGetResource {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("user does not have permission to access resource. URI: %s", c.Request.URL))
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this resource"))
+			abortForbidden(c, "no permissions to access this resource")
 			return
 		}
 
@@ -1021,7 +1034,13 @@ var (
 			Name:       clusterName,
 		}
 
-		result, err := mcpclient.CheckProfileDeploymentOnCluster(c.Request.Context(), getMCPServerURL(),
+		token, err := getTokenFromAuthorizationHeader(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		result, err := mcpclient.CheckProfileDeploymentOnCluster(c.Request.Context(), getMCPServerURL(), token,
 			clusterRef, profileRef, ginLogger)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to check profile deployment status: %v", err))
@@ -1049,12 +1068,12 @@ var (
 		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -1071,7 +1090,13 @@ var (
 			Name:       name,
 		}
 
-		result, err := mcpclient.CheckClusterDeploymentStatuses(c.Request.Context(), getMCPServerURL(),
+		token, err := getTokenFromAuthorizationHeader(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		result, err := mcpclient.CheckClusterDeploymentStatuses(c.Request.Context(), getMCPServerURL(), token,
 			clusterRef, ginLogger)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to check profile deployment errors: %v", err))
@@ -1135,11 +1160,11 @@ var (
 		canGetCluster, err := manager.canGetCluster(clusterNamespace, clusterName, user, groups, clusterType)
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify cluster permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 		if !canGetCluster {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+			abortForbidden(c, "no permissions to access this cluster")
 			return
 		}
 
@@ -1151,11 +1176,11 @@ var (
 		}
 		if err != nil {
 			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify profile permissions %s: %v", c.Request.URL, err))
-			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 		if !canGetProfile {
-			_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this profile"))
+			abortForbidden(c, "no permissions to access this profile")
 			return
 		}
 
@@ -1587,10 +1612,30 @@ func abortProfileWriteError(c *gin.Context, err error) {
 	}
 }
 
+// abortForbidden answers 403 with the reason in the body. A caller who is not allowed to read a resource must
+// not get a 401: the dashboard takes a 401 for an invalid session and sends the user to the login page.
+func abortForbidden(c *gin.Context, message string) {
+	_ = c.Error(errors.New(message))
+	c.AbortWithStatusJSON(http.StatusForbidden, gin.H{errorKey: message})
+}
+
 // abortMCPError aborts the request for an error returned by an mcpclient call. If the MCP
 // server itself could not be reached (e.g. it is not deployed), it responds with 503 instead
-// of the generic 500 used for other failures, so the dashboard can show a clear message.
+// of the generic 500 used for other failures, so the dashboard can show a clear message. If the
+// MCP server did not accept the caller's token, it responds with 401. If the caller is not
+// allowed to read what the MCP tool needed, it responds with 403. For these two the response
+// body carries the reason, so the dashboard can show it.
 func abortMCPError(c *gin.Context, err error) {
+	if errors.Is(err, mcpclient.ErrInvalidToken) {
+		_ = c.Error(err)
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{errorKey: err.Error()})
+		return
+	}
+	if errors.Is(err, mcpclient.ErrForbidden) {
+		_ = c.Error(err)
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{errorKey: err.Error()})
+		return
+	}
 	if errors.Is(err, mcpclient.ErrMCPServerUnavailable) {
 		_ = c.AbortWithError(http.StatusServiceUnavailable, err)
 		return
@@ -1600,7 +1645,7 @@ func abortMCPError(c *gin.Context, err error) {
 
 // analyzePipelineFunc matches mcpclient.AnalyzeEventPipeline/AnalyzeClassifierPipeline: trace
 // a pipeline for one resource/cluster pair and return the issues detected.
-type analyzePipelineFunc func(ctx context.Context, url string, clusterRef *corev1.ObjectReference,
+type analyzePipelineFunc func(ctx context.Context, url, token string, clusterRef *corev1.ObjectReference,
 	resourceName string, logger logr.Logger) ([]string, error)
 
 // handleAnalyzePipeline is the shared handler body for the /analyzeEventPipeline and
@@ -1623,12 +1668,12 @@ func handleAnalyzePipeline(c *gin.Context, resourceQueryParam string, analyze an
 	canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
 	if err != nil {
 		ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
-		_ = c.AbortWithError(http.StatusUnauthorized, err)
+		_ = c.AbortWithError(http.StatusInternalServerError, err)
 		return
 	}
 
 	if !canGetCluster {
-		_ = c.AbortWithError(http.StatusUnauthorized, errors.New("no permissions to access this cluster"))
+		abortForbidden(c, "no permissions to access this cluster")
 		return
 	}
 
@@ -1645,7 +1690,13 @@ func handleAnalyzePipeline(c *gin.Context, resourceQueryParam string, analyze an
 		Name:       name,
 	}
 
-	result, err := analyze(c.Request.Context(), getMCPServerURL(), clusterRef, resourceName, ginLogger)
+	token, err := getTokenFromAuthorizationHeader(c)
+	if err != nil {
+		_ = c.AbortWithError(http.StatusUnauthorized, err)
+		return
+	}
+
+	result, err := analyze(c.Request.Context(), getMCPServerURL(), token, clusterRef, resourceName, ginLogger)
 	if err != nil {
 		ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to analyze pipeline: %v", err))
 		abortMCPError(c, err)

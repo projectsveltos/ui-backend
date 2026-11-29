@@ -17,10 +17,17 @@ limitations under the License.
 package server_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/klog/v2/textlogger"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	libsveltosv1beta1 "github.com/projectsveltos/libsveltos/api/v1beta1"
 	"github.com/projectsveltos/ui-backend/internal/server"
@@ -235,5 +242,154 @@ var _ = Describe("Classifier Data", func() {
 			{}, // phantom: empty ClusterName
 		}
 		Expect(server.CountMatchingManagementClusterClassifierReports(mccReports)).To(Equal(1))
+	})
+})
+
+var _ = Describe("Classifier clusters the user can get", func() {
+	const (
+		allowedCluster = "allowed"
+		hiddenCluster  = "hidden"
+	)
+
+	var (
+		logger     = textlogger.NewLogger(textlogger.NewConfig())
+		fakeClient client.Client // holds the Classifiers and their reports
+		k8sClient  client.Client // talks to the apiserver, where the RBAC objects are created
+		user       string
+	)
+
+	newClassifierReport := func(clusterName string) *libsveltosv1beta1.ClassifierReport {
+		return &libsveltosv1beta1.ClassifierReport{
+			ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: randomString()},
+			Spec: libsveltosv1beta1.ClassifierReportSpec{
+				ClassifierName: testClassifierName, ClusterNamespace: testNamespace, ClusterName: clusterName,
+				ClusterType: libsveltosv1beta1.ClusterTypeSveltos, Match: true,
+			},
+			Status: libsveltosv1beta1.ClassifierReportStatus{ManagedLabels: []string{testEnvLabelKey}},
+		}
+	}
+
+	newMCCReport := func(clusterName string) *libsveltosv1beta1.ManagementClusterClassifierReport {
+		return &libsveltosv1beta1.ManagementClusterClassifierReport{
+			ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: randomString()},
+			Spec: libsveltosv1beta1.ManagementClusterClassifierReportSpec{
+				ClassifierName: testClassifierName, ClusterNamespace: testNamespace, ClusterName: clusterName,
+				ClusterType: libsveltosv1beta1.ClusterTypeSveltos,
+			},
+		}
+	}
+
+	// grantGetOnSveltosClusters lets user get the SveltosClusters named in resourceNames, all when it is empty
+	grantGetOnSveltosClusters := func(user string, resourceNames ...string) {
+		role := &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+			Rules: []rbacv1.PolicyRule{{
+				APIGroups:     []string{libsveltosv1beta1.GroupVersion.Group},
+				Resources:     []string{rbacSveltosClusters},
+				Verbs:         []string{verbGet},
+				ResourceNames: resourceNames,
+			}},
+		}
+		Expect(k8sClient.Create(context.TODO(), role)).To(Succeed())
+		Expect(k8sClient.Create(context.TODO(), &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: role.Name},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: user, APIGroup: rbacv1.GroupName}},
+		})).To(Succeed())
+	}
+
+	// waitUntilCanGet waits for the apiserver to apply the RBAC objects just created
+	waitUntilCanGet := func(m *server.TestInstance, user, clusterName string) {
+		Eventually(func() bool {
+			allowed, err := m.NewClusterAccessChecker(user, nil).CanGetCluster(testNamespace, clusterName,
+				libsveltosv1beta1.ClusterTypeSveltos)
+			return err == nil && allowed
+		}).Should(BeTrue())
+	}
+
+	clusterNames := func(entries []server.MatchingClusterEntry) []string {
+		names := []string{}
+		for i := range entries {
+			names = append(names, entries[i].ClusterName)
+		}
+		return names
+	}
+
+	BeforeEach(func() {
+		var err error
+		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
+		Expect(err).To(BeNil())
+
+		user = randomString()
+		fakeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&libsveltosv1beta1.Classifier{ObjectMeta: metav1.ObjectMeta{Name: testClassifierName},
+				Spec: libsveltosv1beta1.ClassifierSpec{
+					ClassifierLabels: []libsveltosv1beta1.ClassifierLabel{{Key: testEnvLabelKey, Value: testEnvValue}}}},
+			newClassifierReport(allowedCluster), newClassifierReport(hiddenCluster),
+			&libsveltosv1beta1.ManagementClusterClassifier{ObjectMeta: metav1.ObjectMeta{Name: testClassifierName}},
+			newMCCReport(allowedCluster), newMCCReport(hiddenCluster),
+		).Build()
+	})
+
+	It("shows a Classifier detail with the clusters the user can get only", func() {
+		m := server.NewTestInstanceWithConfig(cfg, fakeClient, logger)
+		grantGetOnSveltosClusters(user, allowedCluster)
+		waitUntilCanGet(m, user, allowedCluster)
+
+		details, err := m.GetClassifierDetails(context.TODO(), testClassifierName,
+			libsveltosv1beta1.ClassifierKind, user, nil)
+		Expect(err).To(BeNil())
+		Expect(clusterNames(details.MatchingClusters)).To(ConsistOf(allowedCluster))
+	})
+
+	It("shows a ManagementClusterClassifier detail with the clusters the user can get only", func() {
+		m := server.NewTestInstanceWithConfig(cfg, fakeClient, logger)
+		grantGetOnSveltosClusters(user, allowedCluster)
+		waitUntilCanGet(m, user, allowedCluster)
+
+		details, err := m.GetClassifierDetails(context.TODO(), testClassifierName,
+			libsveltosv1beta1.ManagementClusterClassifierKind, user, nil)
+		Expect(err).To(BeNil())
+		Expect(clusterNames(details.MatchingClusters)).To(ConsistOf(allowedCluster))
+	})
+
+	It("shows every cluster to a user who can get all of them", func() {
+		m := server.NewTestInstanceWithConfig(cfg, fakeClient, logger)
+		grantGetOnSveltosClusters(user)
+		waitUntilCanGet(m, user, hiddenCluster)
+
+		details, err := m.GetClassifierDetails(context.TODO(), testClassifierName,
+			libsveltosv1beta1.ClassifierKind, user, nil)
+		Expect(err).To(BeNil())
+		Expect(clusterNames(details.MatchingClusters)).To(ConsistOf(allowedCluster, hiddenCluster))
+	})
+
+	It("counts the clusters the user can get only in the list", func() {
+		m := server.NewTestInstanceWithConfig(cfg, fakeClient, logger)
+		grantGetOnSveltosClusters(user, allowedCluster)
+		waitUntilCanGet(m, user, allowedCluster)
+
+		summaries, err := m.GetClassifiers(context.TODO(), user, nil, &server.ClassifierFilters{})
+		Expect(err).To(BeNil())
+		Expect(summaries).To(HaveLen(2)) // the Classifier and the ManagementClusterClassifier
+		for i := range summaries {
+			Expect(summaries[i].MatchingClusterCount).To(Equal(1))
+		}
+	})
+
+	It("does not let a user filter the list by a cluster it cannot get", func() {
+		m := server.NewTestInstanceWithConfig(cfg, fakeClient, logger)
+		grantGetOnSveltosClusters(user, allowedCluster)
+		waitUntilCanGet(m, user, allowedCluster)
+
+		summaries, err := m.GetClassifiers(context.TODO(), user, nil,
+			&server.ClassifierFilters{ClusterName: hiddenCluster})
+		Expect(err).To(BeNil())
+		Expect(summaries).To(BeEmpty())
+
+		summaries, err = m.GetClassifiers(context.TODO(), user, nil,
+			&server.ClassifierFilters{ClusterName: allowedCluster})
+		Expect(err).To(BeNil())
+		Expect(summaries).To(HaveLen(2))
 	})
 })

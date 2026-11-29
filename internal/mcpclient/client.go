@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/go-logr/logr"
@@ -38,6 +39,12 @@ const (
 	nameKey                 = "name"
 	kindKey                 = "kind"
 	apiVersionKey           = "apiVersion"
+
+	// forbiddenMarker is part of every Kubernetes API server Forbidden message, for instance:
+	// `clustersummaries.config.projectsveltos.io is forbidden: User "x" cannot list resource ...`.
+	// The MCP server reports a failed tool as text only, so this is how a denied request is
+	// told apart from any other failure.
+	forbiddenMarker = " is forbidden: "
 )
 
 var (
@@ -45,7 +52,46 @@ var (
 	// deployed, or its Service has no endpoints yet). Callers can use errors.Is to distinguish
 	// this from errors returned by the MCP tools themselves.
 	ErrMCPServerUnavailable = errors.New("mcp server is not available")
+
+	// ErrInvalidToken indicates the MCP server answered 401 Unauthorized to the bearer token
+	// sent with the request. A server not started with --use-bearer-token ignores the token
+	// and never returns it. Callers can use errors.Is to tell this apart from
+	// ErrMCPServerUnavailable.
+	ErrInvalidToken = errors.New("mcp server did not accept the token as valid")
+
+	// ErrForbidden indicates a MCP tool failed because the Kubernetes API server denied the
+	// caller access to a resource (only possible when the MCP server runs with
+	// --use-bearer-token, so the tool queries the API server with the caller's token). The
+	// error message says what the caller is not allowed to do.
+	ErrForbidden = errors.New("permission denied")
 )
+
+// bearerTokenTransport adds the caller's token to every request sent to the MCP server
+// (initialize included, as the server validates the token on each request) and turns a 401
+// answer into ErrInvalidToken. The SDK reports a non-2xx answer only as a status text, so
+// this is the one place where the status code is still known.
+type bearerTokenTransport struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (t *bearerTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// RoundTrip must not modify the request it is given.
+	authorized := req.Clone(req.Context())
+	authorized.Header.Set("Authorization", "Bearer "+t.token)
+
+	resp, err := t.base.RoundTrip(authorized)
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, ErrInvalidToken
+	}
+
+	return resp, nil
+}
 
 // contentToString renders MCP tool result content (typically a single TextContent block
 // describing an error) as a human-readable string. mcp.Content is an interface with no
@@ -64,8 +110,23 @@ func contentToString(content []mcp.Content) string {
 	return strings.Join(parts, "; ")
 }
 
-// connect to Sveltos mcp server
-func connect(ctx context.Context, url string, logger logr.Logger) (*mcp.ClientSession, error) {
+// toolError returns the error for a MCP tool that failed. If the tool failed because the caller
+// is not allowed to read a resource, the error wraps ErrForbidden and its message is the reason
+// reported by the API server, so it can be shown to the user.
+func toolError(toolName string, content []mcp.Content, logger logr.Logger) error {
+	text := contentToString(content)
+	logger.V(logs.LogInfo).Info(fmt.Sprintf("MCP %s returned error: %s", toolName, text))
+
+	if strings.Contains(text, forbiddenMarker) {
+		return fmt.Errorf("%w: %s", ErrForbidden, text)
+	}
+
+	return fmt.Errorf("MCP %s returned error: %s", toolName, text)
+}
+
+// connect to Sveltos mcp server. The token is the caller's bearer token: it is always sent,
+// the server uses it only when started with --use-bearer-token and ignores it otherwise.
+func connect(ctx context.Context, url, token string, logger logr.Logger) (*mcp.ClientSession, error) {
 	// Create the URL for the server.
 	logger.V(logs.LogInfo).Info(fmt.Sprintf("Connecting to MCP server at %s", url))
 
@@ -75,10 +136,18 @@ func connect(ctx context.Context, url string, logger logr.Logger) (*mcp.ClientSe
 		Version: "1.0.0",
 	}, nil)
 
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:   url,
+		HTTPClient: &http.Client{Transport: &bearerTokenTransport{token: token, base: http.DefaultTransport}},
+	}
+
 	// Connect to the server.
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url}, nil)
+	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to connect: %v", err))
+		if errors.Is(err, ErrInvalidToken) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: %w", ErrMCPServerUnavailable, err)
 	}
 
@@ -105,8 +174,8 @@ type SveltosInstallationResult struct {
 	Details              []string `json:"details,omitempty"`
 }
 
-func CheckInstallation(ctx context.Context, url string, logger logr.Logger) (*SveltosInstallationResult, error) {
-	session, err := connect(ctx, url, logger)
+func CheckInstallation(ctx context.Context, url, token string, logger logr.Logger) (*SveltosInstallationResult, error) {
+	session, err := connect(ctx, url, token, logger)
 	if err != nil {
 		logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to connect: %v", err))
 		return nil, err
@@ -124,9 +193,7 @@ func CheckInstallation(ctx context.Context, url string, logger logr.Logger) (*Sv
 	}
 
 	if result.IsError {
-		errorMsg := fmt.Sprintf("MCP installation_status returned error: %s", contentToString(result.Content))
-		logger.V(logs.LogInfo).Info(errorMsg)
-		return nil, errors.New(errorMsg)
+		return nil, toolError("installation_status", result.Content, logger)
 	}
 
 	// Check for structured content. It should contain our result.
@@ -172,10 +239,10 @@ type DeploymentStatus struct {
 	Causes        []string `json:"causes,omitempty" jsonschema:"The reasons for the deployment failure"`
 }
 
-func CheckProfileDeploymentOnCluster(ctx context.Context, url string, clusterRef,
+func CheckProfileDeploymentOnCluster(ctx context.Context, url, token string, clusterRef,
 	profileRef *corev1.ObjectReference, logger logr.Logger) (*DeploymentStatus, error) {
 
-	session, err := connect(ctx, url, logger)
+	session, err := connect(ctx, url, token, logger)
 	if err != nil {
 		logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to connect: %v", err))
 		return nil, err
@@ -208,9 +275,7 @@ func CheckProfileDeploymentOnCluster(ctx context.Context, url string, clusterRef
 	}
 
 	if result.IsError {
-		errorMsg := fmt.Sprintf("MCP analyze_profile_deployment returned error: %s", contentToString(result.Content))
-		logger.V(logs.LogInfo).Info(errorMsg)
-		return nil, errors.New(errorMsg)
+		return nil, toolError("analyze_profile_deployment", result.Content, logger)
 	}
 
 	// Check for structured content. It should contain our result.
@@ -261,10 +326,10 @@ type FailedDeployments struct {
 	FailedProfiles []DeploymentStatus `json:"failedProfiles" jsonschema:"List of all profiles failing to deploy or whose deployment has failed."`
 }
 
-func CheckClusterDeploymentStatuses(ctx context.Context, url string, clusterRef *corev1.ObjectReference,
+func CheckClusterDeploymentStatuses(ctx context.Context, url, token string, clusterRef *corev1.ObjectReference,
 	logger logr.Logger) (*FailedDeployments, error) {
 
-	session, err := connect(ctx, url, logger)
+	session, err := connect(ctx, url, token, logger)
 	if err != nil {
 		logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to connect: %v", err))
 		return nil, err
@@ -289,9 +354,7 @@ func CheckClusterDeploymentStatuses(ctx context.Context, url string, clusterRef 
 	}
 
 	if result.IsError {
-		errorMsg := fmt.Sprintf("MCP list_deployement_errors returned error: %s", contentToString(result.Content))
-		logger.V(logs.LogInfo).Info(errorMsg)
-		return nil, errors.New(errorMsg)
+		return nil, toolError("list_deployement_errors", result.Content, logger)
 	}
 
 	// Check for structured content. It should contain our result.
@@ -343,10 +406,10 @@ type pipelineIssues struct {
 // analyze_classifier_pipeline, ...) for one resource/cluster pair and returns the issues it
 // detected. resourceKey/resourceName is the tool-specific identifier argument, e.g.
 // ("eventTriggerName", "my-trigger") or ("classifierName", "my-classifier").
-func analyzePipeline(ctx context.Context, url, toolName, resourceKey, resourceName string,
+func analyzePipeline(ctx context.Context, url, token, toolName, resourceKey, resourceName string,
 	clusterRef *corev1.ObjectReference, logger logr.Logger) ([]string, error) {
 
-	session, err := connect(ctx, url, logger)
+	session, err := connect(ctx, url, token, logger)
 	if err != nil {
 		logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to connect: %v", err))
 		return nil, err
@@ -374,9 +437,7 @@ func analyzePipeline(ctx context.Context, url, toolName, resourceKey, resourceNa
 	}
 
 	if result.IsError {
-		errorMsg := fmt.Sprintf("MCP %s returned error: %s", toolName, contentToString(result.Content))
-		logger.V(logs.LogInfo).Info(errorMsg)
-		return nil, errors.New(errorMsg)
+		return nil, toolError(toolName, result.Content, logger)
 	}
 
 	// Check for structured content. It should contain our result.
@@ -417,16 +478,16 @@ func analyzePipeline(ctx context.Context, url, toolName, resourceKey, resourceNa
 	return status.Issues, nil
 }
 
-func AnalyzeEventPipeline(ctx context.Context, url string, clusterRef *corev1.ObjectReference,
+func AnalyzeEventPipeline(ctx context.Context, url, token string, clusterRef *corev1.ObjectReference,
 	eventTriggerName string, logger logr.Logger) ([]string, error) {
 
-	return analyzePipeline(ctx, url, "analyze_event_deployment_pipeline", "eventTriggerName",
+	return analyzePipeline(ctx, url, token, "analyze_event_deployment_pipeline", "eventTriggerName",
 		eventTriggerName, clusterRef, logger)
 }
 
-func AnalyzeClassifierPipeline(ctx context.Context, url string, clusterRef *corev1.ObjectReference,
+func AnalyzeClassifierPipeline(ctx context.Context, url, token string, clusterRef *corev1.ObjectReference,
 	classifierName string, logger logr.Logger) ([]string, error) {
 
-	return analyzePipeline(ctx, url, "analyze_classifier_pipeline", "classifierName",
+	return analyzePipeline(ctx, url, token, "analyze_classifier_pipeline", "classifierName",
 		classifierName, clusterRef, logger)
 }

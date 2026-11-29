@@ -131,6 +131,28 @@ func (m *instance) getClassifiers(ctx context.Context, canListClassifiers, canLi
 		return nil, err
 	}
 
+	clusterAccess := m.newClusterAccessChecker(user, groups)
+
+	result, err := m.getClassifierSummaries(ctx, canListClassifiers, reportsByClassifier, user, groups, filters,
+		clusterAccess)
+	if err != nil {
+		return nil, err
+	}
+
+	mccSummaries, err := m.getManagementClusterClassifierSummaries(ctx, canListManagementClusterClassifiers,
+		reportsByMCC, user, groups, filters, clusterAccess)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(result, mccSummaries...), nil
+}
+
+// getClassifierSummaries returns the summary of the Classifiers the user can access.
+func (m *instance) getClassifierSummaries(ctx context.Context, canListClassifiers bool, //nolint:dupl // mirrors the ManagementClusterClassifier one
+	reportsByClassifier map[string][]libsveltosv1beta1.ClassifierReport, user string, groups []string,
+	filters *classifierFilters, clusterAccess *clusterAccessChecker) (ClassifierSummaries, error) {
+
 	result := ClassifierSummaries{}
 
 	classifiers := &libsveltosv1beta1.ClassifierList{}
@@ -155,7 +177,10 @@ func (m *instance) getClassifiers(ctx context.Context, canListClassifiers, canLi
 			continue
 		}
 
-		reports := reportsByClassifier[classifier.Name]
+		reports, err := visibleClassifierReports(reportsByClassifier[classifier.Name], clusterAccess)
+		if err != nil {
+			return nil, err
+		}
 		if clusterFilterRequested(filters) && !classifierReportsMatchCluster(reports, filters) {
 			continue
 		}
@@ -167,6 +192,18 @@ func (m *instance) getClassifiers(ctx context.Context, canListClassifiers, canLi
 			MatchingClusterCount: countMatchingClassifierReports(reports),
 		})
 	}
+
+	return result, nil
+}
+
+// getManagementClusterClassifierSummaries returns the summary of the ManagementClusterClassifiers the user can
+// access.
+func (m *instance) getManagementClusterClassifierSummaries(ctx context.Context, //nolint:dupl // mirrors the Classifier one
+	canListManagementClusterClassifiers bool,
+	reportsByMCC map[string][]libsveltosv1beta1.ManagementClusterClassifierReport, user string, groups []string,
+	filters *classifierFilters, clusterAccess *clusterAccessChecker) (ClassifierSummaries, error) {
+
+	result := ClassifierSummaries{}
 
 	mccs := &libsveltosv1beta1.ManagementClusterClassifierList{}
 	if err := m.client.List(ctx, mccs); err != nil {
@@ -190,7 +227,10 @@ func (m *instance) getClassifiers(ctx context.Context, canListClassifiers, canLi
 			continue
 		}
 
-		reports := reportsByMCC[mcc.Name]
+		reports, err := visibleManagementClusterClassifierReports(reportsByMCC[mcc.Name], clusterAccess)
+		if err != nil {
+			return nil, err
+		}
 		if clusterFilterRequested(filters) && !managementClusterClassifierReportsMatchCluster(reports, filters) {
 			continue
 		}
@@ -235,6 +275,46 @@ func (m *instance) listClassifierReportsByName(ctx context.Context,
 	}
 
 	return reportsByClassifier, reportsByMCC, nil
+}
+
+// visibleClassifierReports returns the reports about the clusters the user can get. A user who can get a
+// Classifier must not learn from its reports about the clusters it cannot get: it would see which clusters the
+// Classifier matches, and the labels it manages on them.
+func visibleClassifierReports(reports []libsveltosv1beta1.ClassifierReport, clusterAccess *clusterAccessChecker,
+) ([]libsveltosv1beta1.ClassifierReport, error) {
+
+	visible := make([]libsveltosv1beta1.ClassifierReport, 0, len(reports))
+	for i := range reports {
+		spec := &reports[i].Spec
+		canGet, err := clusterAccess.canGetCluster(spec.ClusterNamespace, spec.ClusterName, spec.ClusterType)
+		if err != nil {
+			return nil, err
+		}
+		if canGet {
+			visible = append(visible, reports[i])
+		}
+	}
+
+	return visible, nil
+}
+
+// visibleManagementClusterClassifierReports is visibleClassifierReports for ManagementClusterClassifierReports.
+func visibleManagementClusterClassifierReports(reports []libsveltosv1beta1.ManagementClusterClassifierReport,
+	clusterAccess *clusterAccessChecker) ([]libsveltosv1beta1.ManagementClusterClassifierReport, error) {
+
+	visible := make([]libsveltosv1beta1.ManagementClusterClassifierReport, 0, len(reports))
+	for i := range reports {
+		spec := &reports[i].Spec
+		canGet, err := clusterAccess.canGetCluster(spec.ClusterNamespace, spec.ClusterName, spec.ClusterType)
+		if err != nil {
+			return nil, err
+		}
+		if canGet {
+			visible = append(visible, reports[i])
+		}
+	}
+
+	return visible, nil
 }
 
 // clusterMatchesFilters reports whether a cluster matches filters. Each filter field is
@@ -313,20 +393,24 @@ func countMatchingManagementClusterClassifierReports(reports []libsveltosv1beta1
 // GetClassifierDetails returns the spec, configured labels, and matching clusters
 // (with the labels actually owned on each) for a Classifier or ManagementClusterClassifier
 // instance. Returns nil, nil if the instance is not found.
-func (m *instance) GetClassifierDetails(ctx context.Context, name, classifierType string,
+func (m *instance) GetClassifierDetails(ctx context.Context, name, classifierType, user string, groups []string,
 ) (*ClassifierDetails, error) {
+
+	clusterAccess := m.newClusterAccessChecker(user, groups)
 
 	switch classifierType {
 	case libsveltosv1beta1.ClassifierKind:
-		return m.getClassifierDetails(ctx, name)
+		return m.getClassifierDetails(ctx, name, clusterAccess)
 	case libsveltosv1beta1.ManagementClusterClassifierKind:
-		return m.getManagementClusterClassifierDetails(ctx, name)
+		return m.getManagementClusterClassifierDetails(ctx, name, clusterAccess)
 	default:
 		return nil, fmt.Errorf("unsupported classifier type %q", classifierType)
 	}
 }
 
-func (m *instance) getClassifierDetails(ctx context.Context, name string) (*ClassifierDetails, error) {
+func (m *instance) getClassifierDetails(ctx context.Context, name string, clusterAccess *clusterAccessChecker,
+) (*ClassifierDetails, error) {
+
 	classifier := &libsveltosv1beta1.Classifier{}
 	err := m.client.Get(ctx, types.NamespacedName{Name: name}, classifier)
 	if err != nil {
@@ -347,6 +431,10 @@ func (m *instance) getClassifierDetails(ctx context.Context, name string) (*Clas
 			ownReports = append(ownReports, reports.Items[i])
 		}
 	}
+	ownReports, err = visibleClassifierReports(ownReports, clusterAccess)
+	if err != nil {
+		return nil, err
+	}
 
 	result := &ClassifierDetails{
 		Name:                         name,
@@ -364,7 +452,7 @@ func (m *instance) getClassifierDetails(ctx context.Context, name string) (*Clas
 }
 
 func (m *instance) getManagementClusterClassifierDetails(ctx context.Context, name string,
-) (*ClassifierDetails, error) {
+	clusterAccess *clusterAccessChecker) (*ClassifierDetails, error) {
 
 	mcc := &libsveltosv1beta1.ManagementClusterClassifier{}
 	err := m.client.Get(ctx, types.NamespacedName{Name: name}, mcc)
@@ -385,6 +473,10 @@ func (m *instance) getManagementClusterClassifierDetails(ctx context.Context, na
 		if reports.Items[i].Spec.ClassifierName == name {
 			ownReports = append(ownReports, reports.Items[i])
 		}
+	}
+	ownReports, err = visibleManagementClusterClassifierReports(ownReports, clusterAccess)
+	if err != nil {
+		return nil, err
 	}
 
 	return &ClassifierDetails{
