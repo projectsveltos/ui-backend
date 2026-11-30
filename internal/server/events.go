@@ -104,6 +104,34 @@ func getEventData(eventTriggers map[corev1.ObjectReference]EventTriggerInfo, fil
 	return result
 }
 
+// visibleEventTriggers returns the EventTriggers with only the matching clusters the user can get. A user who can
+// get an EventTrigger must not learn from the number of its matching clusters, or from a cluster filter, which
+// clusters it matches when the user cannot get them.
+func visibleEventTriggers(eventTriggers map[corev1.ObjectReference]EventTriggerInfo,
+	clusterAccess *clusterAccessChecker) (map[corev1.ObjectReference]EventTriggerInfo, error) {
+
+	result := make(map[corev1.ObjectReference]EventTriggerInfo, len(eventTriggers))
+	for ref := range eventTriggers {
+		info := eventTriggers[ref]
+
+		visibleClusters := make([]corev1.ObjectReference, 0, len(info.MatchingClusters))
+		for i := range info.MatchingClusters {
+			canGet, err := clusterAccess.canGet(&info.MatchingClusters[i])
+			if err != nil {
+				return nil, err
+			}
+			if canGet {
+				visibleClusters = append(visibleClusters, info.MatchingClusters[i])
+			}
+		}
+
+		info.MatchingClusters = visibleClusters
+		result[ref] = info
+	}
+
+	return result, nil
+}
+
 func isEventMatchingClusterFilters(eventTriggerInfo EventTriggerInfo, filters *eventFilters) bool {
 	if filters.ClusterNamespace == "" &&
 		filters.ClusterName == "" {
