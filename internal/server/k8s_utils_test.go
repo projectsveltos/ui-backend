@@ -408,8 +408,8 @@ var _ = Describe("SubjectAccessReview authorization", func() {
 				ObjectMeta: metav1.ObjectMeta{Name: randomString()},
 				Rules: []rbacv1.PolicyRule{{
 					APIGroups:     []string{libsveltosv1beta1.GroupVersion.Group},
-					Resources:     []string{"sveltosclusters"},
-					Verbs:         []string{"get"},
+					Resources:     []string{rbacSveltosClusters},
+					Verbs:         []string{verbGet},
 					ResourceNames: []string{clusters[0].Name},
 				}},
 			}

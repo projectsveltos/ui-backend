@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2/textlogger"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -339,5 +340,95 @@ var _ = Describe("Resources matching an EventTrigger", func() {
 		result, err := getResources(c, &server.ResourceFilters{}, 10, 0)
 		Expect(err).To(BeNil())
 		Expect(result).To(BeNil())
+	})
+})
+
+var _ = Describe("EventTrigger clusters the user can get", func() {
+	const (
+		allowedCluster = "allowed"
+		hiddenCluster  = "hidden"
+	)
+
+	var (
+		k8sClient     client.Client
+		user          string
+		eventTriggers map[corev1.ObjectReference]server.EventTriggerInfo
+	)
+
+	sveltosCluster := func(name string) corev1.ObjectReference {
+		return corev1.ObjectReference{APIVersion: libsveltosv1beta1.GroupVersion.String(),
+			Kind: libsveltosv1beta1.SveltosClusterKind, Namespace: testNamespace, Name: name}
+	}
+
+	// grantGetOnSveltosClusters lets user get the SveltosClusters named in resourceNames, all when it is empty
+	grantGetOnSveltosClusters := func(resourceNames ...string) {
+		role := &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+			Rules: []rbacv1.PolicyRule{{
+				APIGroups:     []string{libsveltosv1beta1.GroupVersion.Group},
+				Resources:     []string{rbacSveltosClusters},
+				Verbs:         []string{verbGet},
+				ResourceNames: resourceNames,
+			}},
+		}
+		Expect(k8sClient.Create(context.TODO(), role)).To(Succeed())
+		Expect(k8sClient.Create(context.TODO(), &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: role.Name},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: user, APIGroup: rbacv1.GroupName}},
+		})).To(Succeed())
+	}
+
+	// visibleEvents returns what the event list shows the user, for the given cluster filters
+	visibleEvents := func(waitFor string, filters *server.EventFilters) server.EventTriggers {
+		m := server.NewTestInstanceWithConfig(cfg, fake.NewClientBuilder().WithScheme(scheme).Build(),
+			textlogger.NewLogger(textlogger.NewConfig()))
+
+		Eventually(func() bool {
+			allowed, err := m.NewClusterAccessChecker(user, nil).CanGetCluster(testNamespace, waitFor,
+				libsveltosv1beta1.ClusterTypeSveltos)
+			return err == nil && allowed
+		}).Should(BeTrue())
+
+		visible, err := server.VisibleEventTriggers(eventTriggers, m.NewClusterAccessChecker(user, nil))
+		Expect(err).To(BeNil())
+
+		return server.GetEventData(visible, filters)
+	}
+
+	BeforeEach(func() {
+		var err error
+		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
+		Expect(err).To(BeNil())
+
+		user = randomString()
+		eventTriggers = map[corev1.ObjectReference]server.EventTriggerInfo{
+			{Kind: eventv1beta1.EventTriggerKind, Name: randomString()}: {
+				MatchingClusters: []corev1.ObjectReference{sveltosCluster(allowedCluster), sveltosCluster(hiddenCluster)},
+			},
+		}
+	})
+
+	It("counts the matching clusters the user can get only", func() {
+		grantGetOnSveltosClusters(allowedCluster)
+
+		result := visibleEvents(allowedCluster, &server.EventFilters{})
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].MatchingClusters).To(Equal(1))
+	})
+
+	It("does not match a cluster filter against a cluster the user cannot get", func() {
+		grantGetOnSveltosClusters(allowedCluster)
+
+		Expect(visibleEvents(allowedCluster, &server.EventFilters{ClusterName: hiddenCluster})).To(BeEmpty())
+		Expect(visibleEvents(allowedCluster, &server.EventFilters{ClusterName: allowedCluster})).To(HaveLen(1))
+	})
+
+	It("counts every matching cluster for a user who can get all of them", func() {
+		grantGetOnSveltosClusters()
+
+		result := visibleEvents(hiddenCluster, &server.EventFilters{ClusterName: hiddenCluster})
+		Expect(result).To(HaveLen(1))
+		Expect(result[0].MatchingClusters).To(Equal(2))
 	})
 })

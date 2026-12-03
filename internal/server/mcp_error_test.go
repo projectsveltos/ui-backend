@@ -18,6 +18,7 @@ package server_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 
@@ -41,6 +42,29 @@ var _ = Describe("AbortMCPError", func() {
 		Expect(c.Writer.Status()).To(Equal(http.StatusServiceUnavailable))
 	})
 
+	It("responds with 401 when the MCP server did not accept the token", func() {
+		gin.SetMode(gin.TestMode)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		server.AbortMCPError(c, fmt.Errorf("wrapped: %w", mcpclient.ErrInvalidToken))
+
+		Expect(c.Writer.Status()).To(Equal(http.StatusUnauthorized))
+		Expect(w.Body.String()).To(ContainSubstring(mcpclient.ErrInvalidToken.Error()))
+	})
+
+	It("responds with 403 and the reason when the caller is not allowed to read a resource", func() {
+		gin.SetMode(gin.TestMode)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		reason := randomString()
+		server.AbortMCPError(c, fmt.Errorf("%w: %s", mcpclient.ErrForbidden, reason))
+
+		Expect(c.Writer.Status()).To(Equal(http.StatusForbidden))
+		Expect(w.Body.String()).To(ContainSubstring(reason))
+	})
+
 	It("responds with 500 for any other error", func() {
 		gin.SetMode(gin.TestMode)
 		w := httptest.NewRecorder()
@@ -49,5 +73,21 @@ var _ = Describe("AbortMCPError", func() {
 		server.AbortMCPError(c, errors.New(randomString()))
 
 		Expect(c.Writer.Status()).To(Equal(http.StatusInternalServerError))
+	})
+})
+
+var _ = Describe("AbortForbidden", func() {
+	It("responds with 403, never 401, and the reason in the body", func() {
+		gin.SetMode(gin.TestMode)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		reason := randomString()
+		server.AbortForbidden(c, reason)
+
+		// the dashboard sends the user to the login page on a 401
+		Expect(c.Writer.Status()).To(Equal(http.StatusForbidden))
+		Expect(w.Body.String()).To(ContainSubstring(reason))
+		Expect(c.IsAborted()).To(BeTrue())
 	})
 })

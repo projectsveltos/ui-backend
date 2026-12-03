@@ -359,6 +359,14 @@ type clusterAccessChecker struct {
 	// canGetAll tells, for each cluster type, whether the user can get all the clusters of that type.
 	// A type is added the first time a cluster of that type is checked.
 	canGetAll map[libsveltosv1beta1.ClusterType]bool
+	// canGetOne remembers the answer for a cluster: the same cluster is checked once for each report about it.
+	canGetOne map[clusterAccessKey]bool
+}
+
+type clusterAccessKey struct {
+	clusterType libsveltosv1beta1.ClusterType
+	namespace   string
+	name        string
 }
 
 func (m *instance) newClusterAccessChecker(user string, groups []string) *clusterAccessChecker {
@@ -367,12 +375,19 @@ func (m *instance) newClusterAccessChecker(user string, groups []string) *cluste
 		user:      user,
 		groups:    groups,
 		canGetAll: map[libsveltosv1beta1.ClusterType]bool{},
+		canGetOne: map[clusterAccessKey]bool{},
 	}
 }
 
 // canGet returns true if the user can get the cluster
 func (c *clusterAccessChecker) canGet(cluster *corev1.ObjectReference) (bool, error) {
-	clusterType := clusterproxy.GetClusterType(cluster)
+	return c.canGetCluster(cluster.Namespace, cluster.Name, clusterproxy.GetClusterType(cluster))
+}
+
+// canGetCluster returns true if the user can get the cluster, identified by its type, namespace and name
+// (what a report holds instead of a reference).
+func (c *clusterAccessChecker) canGetCluster(clusterNamespace, clusterName string,
+	clusterType libsveltosv1beta1.ClusterType) (bool, error) {
 
 	canGetAll, ok := c.canGetAll[clusterType]
 	if !ok {
@@ -387,7 +402,18 @@ func (c *clusterAccessChecker) canGet(cluster *corev1.ObjectReference) (bool, er
 		return true, nil
 	}
 
-	return c.m.canGetCluster(cluster.Namespace, cluster.Name, c.user, c.groups, clusterType)
+	key := clusterAccessKey{clusterType: clusterType, namespace: clusterNamespace, name: clusterName}
+	if canGet, ok := c.canGetOne[key]; ok {
+		return canGet, nil
+	}
+
+	canGet, err := c.m.canGetCluster(clusterNamespace, clusterName, c.user, c.groups, clusterType)
+	if err != nil {
+		return false, err
+	}
+	c.canGetOne[key] = canGet
+
+	return canGet, nil
 }
 
 // canListClusterProfiles verifies whether user has permission to view ClusterProfiles
