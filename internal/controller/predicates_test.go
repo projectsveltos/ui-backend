@@ -351,6 +351,34 @@ var _ = Describe("ClusterSummaryPredicate", func() {
 		Expect(clusterSummaryPredicate.Update(e)).To(BeTrue())
 	})
 
+	It("Update returns true when Status.PendingFeatures has changed", func() {
+		clusterSummaryPredicate := controller.ClusterSummaryPredicate{}
+		clusterSummary.Status.PendingFeatures = []configv1beta1.PendingFeature{
+			{FeatureID: libsveltosv1beta1.FeatureHelm, Reason: configv1beta1.PendingReasonConfigurationChanged},
+		}
+
+		e := event.UpdateEvent{
+			ObjectNew: clusterSummary,
+			ObjectOld: oldClusterSummary,
+		}
+
+		Expect(clusterSummaryPredicate.Update(e)).To(BeTrue())
+	})
+
+	It("Update returns true when Status.PendingFeatures is cleared", func() {
+		clusterSummaryPredicate := controller.ClusterSummaryPredicate{}
+		oldClusterSummary.Status.PendingFeatures = []configv1beta1.PendingFeature{
+			{FeatureID: libsveltosv1beta1.FeatureHelm, Reason: configv1beta1.PendingReasonConfigurationChanged},
+		}
+
+		e := event.UpdateEvent{
+			ObjectNew: clusterSummary,
+			ObjectOld: oldClusterSummary,
+		}
+
+		Expect(clusterSummaryPredicate.Update(e)).To(BeTrue())
+	})
+
 	It("Update returns true when Status.Dependencies has changed", func() {
 		clusterSummaryPredicate := controller.ClusterSummaryPredicate{}
 		dependencies := "waiting on profile-a"

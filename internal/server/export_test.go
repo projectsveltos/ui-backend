@@ -163,6 +163,7 @@ var (
 	ContentConfigMapNamespace = contentConfigMapNamespace
 	ContentConfigMapName      = contentConfigMapName
 	IsRemoteHelmSource        = isRemoteHelmSource
+	GetPendingFeaturesResult  = getPendingFeaturesResult
 )
 
 // CapiClusterCRDName exposes capiClusterCRDName for tests.

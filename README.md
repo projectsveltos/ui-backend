@@ -390,6 +390,58 @@ listed once: if a profile owns one of the reports, the status and message are th
 otherwise the worst status wins. Profiles in the response are not filtered by what the user is allowed to get: a user who can get the cluster
 sees the health of every profile on it.
 
+### Get the features of a cluster with changes not deployed yet
+
+```/pendingFeatures?namespace=<namespace>&name=<cluster-name>&type=<cluster-type>```
+
+where cluster type can either be __capi__ for ClusterAPI powered clusters or __sveltos__ for SveltosClusters
+
+While a cluster is paused nothing is deployed to it. For each feature (Helm charts, resources, Kustomize) whose desired
+configuration differs from what is deployed, this returns what is waiting to be deployed when the cluster is resumed.
+The list is empty when the cluster is not paused. The user needs permission to get the cluster.
+The list is not paginated. Entries are ordered by profile kind, profile name and feature.
+
+For instance:
+
+```
+http://localhost:9000/pendingFeatures?namespace=default&name=clusterapi-workload&type=capi
+```
+
+returns
+
+```json
+{
+  "totalPendingFeatures": 2,
+  "pendingFeatures": [
+    {
+      "profileName": "deploy-resources",
+      "profileType": "ClusterProfile",
+      "featureID": "Helm",
+      "reason": "ConfigurationChanged",
+      "items": [
+        {"kind": "HelmChart", "namespace": "cert-manager", "name": "cert-manager", "change": "Changed", "detail": "version v1.14.2 -> v1.15.0"},
+        {"kind": "HelmChart", "namespace": "kyverno", "name": "kyverno", "change": "Added"}
+      ],
+      "itemsTruncated": false
+    },
+    {
+      "profileName": "deploy-resources",
+      "profileType": "ClusterProfile",
+      "featureID": "Resources",
+      "reason": "ConfigurationChanged",
+      "message": "The change is not in a referenced resource. What changed is not known until it is deployed again.",
+      "items": [],
+      "itemsTruncated": false
+    }
+  ]
+}
+```
+
+`reason` is one of `ConfigurationChanged`, `NotDeployed`, `PendingRemoval` and `EvaluationFailed`. `change` is one of
+`Added`, `Removed` and `Changed`. For a Helm chart, `namespace` and `name` are the release namespace and name.
+`message` is set when `items` does not tell the whole story (for instance `items` is empty), or when `reason` is
+`EvaluationFailed`. When `itemsTruncated` is true more items changed than the ones listed.
+
 ### Get profiles
 
 ```/profiles```
