@@ -133,7 +133,7 @@ func (p ClusterStatusPredicate) Update(e event.UpdateEvent) bool {
 // ClusterSummaryPredicate is a custom predicate that triggers reconciliation on generation
 // changes (Spec, i.e. which profile/cluster this ClusterSummary is for) or when any of the
 // ClusterSummary.Status fields this package's cache actually reads change: FeatureSummaries,
-// Dependencies, or HelmReleaseSummaries. This deliberately ignores the rest of
+// Dependencies, HelmReleaseSummaries or PendingFeatures. This deliberately ignores the rest of
 // ClusterSummary.Status (DeployedGVKs, NextReconcileTime, top-level FailureMessage,
 // ReconciliationSuspended, SuspensionReason) since nothing in this package consumes them.
 //
@@ -170,6 +170,10 @@ func (p ClusterSummaryPredicate) Update(e event.UpdateEvent) bool {
 	}
 
 	if !reflect.DeepEqual(oldClusterSummary.Status.Dependencies, newClusterSummary.Status.Dependencies) {
+		return true
+	}
+
+	if !reflect.DeepEqual(oldClusterSummary.Status.PendingFeatures, newClusterSummary.Status.PendingFeatures) {
 		return true
 	}
 

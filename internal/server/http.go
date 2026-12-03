@@ -369,6 +369,41 @@ var (
 		})
 	}
 
+	getPendingFeatures = func(c *gin.Context) {
+		ginLogger.V(logs.LogDebug).Info("get features of a cluster with changes not deployed yet")
+
+		namespace, name, clusterType := getClusterFromQuery(c)
+		if clusterType == "" {
+			// getClusterFromQuery already wrote the error
+			return
+		}
+		ginLogger.V(logs.LogDebug).Info(fmt.Sprintf("cluster %s:%s/%s", clusterType, namespace, name))
+
+		user, groups, err := validateToken(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		manager := GetManagerInstance()
+
+		canGetCluster, err := manager.canGetCluster(namespace, name, user, groups, clusterType)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+
+		if !canGetCluster {
+			abortForbidden(c, "no permissions to access this cluster")
+			return
+		}
+
+		clusterProfileStatuses := manager.GetClusterProfileStatusesByCluster(&namespace, &name, clusterType)
+
+		c.JSON(http.StatusOK, getPendingFeaturesResult(clusterProfileStatuses))
+	}
+
 	getClusterHealth = func(c *gin.Context) {
 		ginLogger.V(logs.LogDebug).Info("get not healthy resources of a cluster")
 
@@ -1335,6 +1370,8 @@ func (m *instance) start(ctx context.Context, port string, logger logr.Logger) {
 	r.GET("/getClusterStatus", getClusterStatus)
 	// Return the not healthy resources of the specified cluster
 	r.GET("/clusterHealth", getClusterHealth)
+	// Return the features of the specified cluster with changes not deployed yet (cluster paused)
+	r.GET("/pendingFeatures", getPendingFeatures)
 	// Return existing ClusterProfiles/Profiles
 	r.GET("/profiles", getProfiles)
 	// Return details about a ClusterProfile/Profile

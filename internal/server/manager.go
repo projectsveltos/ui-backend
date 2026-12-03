@@ -58,6 +58,9 @@ type ClusterProfileStatus struct {
 	// Dependencies is the human-readable status from ClusterSummary.Status.Dependencies.
 	// Non-empty means the ClusterSummary is waiting for one or more dependencies.
 	Dependencies string `json:"dependencies,omitempty"`
+	// PendingFeatures is ClusterSummary.Status.PendingFeatures: the features with changes not
+	// deployed yet. Only set while reconciliation is suspended (for instance the cluster is paused).
+	PendingFeatures []configv1beta1.PendingFeature `json:"pendingFeatures,omitempty"`
 }
 
 type ClusterFeatureSummary struct {
@@ -353,7 +356,8 @@ func (m *instance) GetClusterProfileStatusesByCluster(
 	defer m.clusterStatusesMux.Unlock()
 
 	clusterProfileStatuses := make([]ClusterProfileStatus, 0)
-	for _, clusterProfileStatus := range m.clusterSummaryReport {
+	for key := range m.clusterSummaryReport {
+		clusterProfileStatus := m.clusterSummaryReport[key]
 		// since we're sure it is a proper cluster summary => we're sure it has this label
 		if clusterProfileStatus.Namespace == *clusterNamespace && clusterProfileStatus.ClusterName == *clusterName &&
 			clusterProfileStatus.ClusterType == clusterType {
@@ -456,13 +460,14 @@ func (m *instance) AddClusterProfileStatus(summary *configv1beta1.ClusterSummary
 	}
 
 	clusterProfileStatus := ClusterProfileStatus{
-		ProfileName:  profileOwnerRef.Name,
-		ProfileType:  profileOwnerRef.Kind,
-		Namespace:    summary.Namespace,
-		ClusterType:  summary.Spec.ClusterType,
-		ClusterName:  summary.Spec.ClusterName,
-		Summary:      clusterFeatureSummaries,
-		Dependencies: dependencies,
+		ProfileName:     profileOwnerRef.Name,
+		ProfileType:     profileOwnerRef.Kind,
+		Namespace:       summary.Namespace,
+		ClusterType:     summary.Spec.ClusterType,
+		ClusterName:     summary.Spec.ClusterName,
+		Summary:         clusterFeatureSummaries,
+		Dependencies:    dependencies,
+		PendingFeatures: copyPendingFeatures(summary.Status.PendingFeatures),
 	}
 
 	csRef := getKeyFromObject(m.scheme, summary)
