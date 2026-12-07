@@ -50,6 +50,7 @@ const (
 	rbacClusterProfiles              = "clusterprofiles"
 	rbacProfiles                     = "profiles"
 	rbacClusterSummaries             = "clustersummaries"
+	rbacClusterPromotions            = "clusterpromotions"
 	rbacEventTriggers                = "eventtriggers"
 	rbacClassifiers                  = "classifiers"
 	rbacManagementClusterClassifiers = "managementclusterclassifiers"
@@ -121,6 +122,7 @@ var _ = Describe("Dashboard ClusterRoles", func() {
 			rbacClusterProfiles:              func() (bool, error) { return m.CanListClusterProfiles(user, nil) },
 			rbacProfiles:                     func() (bool, error) { return m.CanListProfiles(user, nil) },
 			rbacClusterSummaries:             func() (bool, error) { return m.CanListClusterSummaries(user, nil) },
+			rbacClusterPromotions:            func() (bool, error) { return m.CanGetClusterPromotions(user, nil) },
 			rbacEventTriggers:                func() (bool, error) { return m.CanListEventTriggers(user, nil) },
 			rbacClassifiers:                  func() (bool, error) { return m.CanListClassifiers(user, nil) },
 			rbacManagementClusterClassifiers: func() (bool, error) { return m.CanListManagementClusterClassifiers(user, nil) },

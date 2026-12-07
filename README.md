@@ -928,6 +928,73 @@ returns
 {"name":"tag-production-clusters","type":"ManagementClusterClassifier","matchResources":[{"group":"","version":"v1","kind":"ConfigMap","namespace":"projectsveltos","selector":{"matchLabels":{"sveltos.io/env":"production"}}}],"classificationLua":"function evaluate(resources)\n  local result = {}\n  for _, cm in ipairs(resources) do\n    local ns = cm.data.clusterNamespace\n    local name = cm.data.clusterName\n    if ns ~= nil and name ~= nil then\n      table.insert(result, {namespace=ns, name=name, kind=\"Cluster\"})\n    end\n  end\n  return result\nend\n","classifierLabels":[{"key":"env","value":"fv"},{"key":"cost-centre","value":"platform"}],"matchingClusters":[{"clusterNamespace":"default","clusterName":"clusterapi-workload","clusterType":"Capi","managedLabels":[{"key":"env","value":"fv"},{"key":"cost-centre","value":"platform"}]}]}
 ```
 
+### Get list of ClusterPromotions
+
+```/promotions```
+
+Returns a summary of all ClusterPromotion instances the user can access. A user who cannot list ClusterPromotions sees only the ones they can get.
+
+It is possible to filter by name:
+
+. ```name=<string>``` => returns only ClusterPromotions whose name contains the specified string (case insensitive)
+
+ClusterPromotions are ordered by name.
+
+For each ClusterPromotion the response contains:
+
+- name: name of the ClusterPromotion
+- deployed: what the ClusterPromotion deploys, as the number of `helmCharts`, `policyRefs` and `kustomizationRefs` in its profile spec
+- currentStageName: the stage the promotion is processing
+- lastPromotionTime: when the promotion last started
+- stages: for each stage, in order:
+  - name: name of the stage
+  - trigger: how the pipeline moves past this stage (`manual` or `auto`). Empty for the last stage
+  - maxFailedClusters: number of clusters of the stage allowed to fail. When the stage sets a percentage, it is already resolved
+  - waitForPausedClusters: whether the stage waits for the paused clusters it selects
+  - clusterProfileName: name of the ClusterProfile deployed for the stage. It exists only once the pipeline reaches the stage
+  - clusterCounts: number of `matching` clusters of the stage and how many of them are `provisioned`, `provisioning`, `pending` and `failed`. Not set until the stage is reached
+  - failedNonRetriable: how many of the failed clusters Sveltos does not retry any more. The other failed clusters keep being retried. Not set when no cluster failed
+  - currentStatusDescription, failureMessage, lastSuccessfulAppliedTime: what the ClusterPromotion controller reports about the stage
+
+When the ClusterPromotion controller does not report `clusterCounts`, they are worked out from the ClusterProfile of the stage and the status of its ClusterSummaries. When it does, its counts are returned. The counts cover all the clusters the stage selects, whatever the user can access. The clusters of a stage are returned by `/profile`, which shows only the clusters the user can access.
+
+For instance:
+
+```
+http://localhost:9000/promotions
+```
+
+returns
+
+```json
+{"totalPromotions":1,"promotions":[{"name":"order-rollout","deployed":{"helmCharts":2,"policyRefs":1,"kustomizationRefs":0},"currentStageName":"qa","lastPromotionTime":"2026-12-07T19:36:10Z","stages":[{"name":"qa","trigger":"auto","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-qa","clusterCounts":{"matching":2,"provisioned":1,"provisioning":1,"pending":0,"failed":0},"currentStatusDescription":"Clusters are being provisioned (2026-12-07T19:37:02Z)"},{"name":"staging","trigger":"manual","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-staging"},{"name":"production","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-production"}]}]}
+```
+
+### Get ClusterPromotion Details
+
+```/promotion?name=<ClusterPromotion name>```
+
+Returns the same fields as one entry of `/promotions`, plus:
+
+- profileSpec: the profile spec the ClusterPromotion deploys. It is the same for every stage. Any of its fields can be a template, resolved for each cluster, so it is returned as written
+- stages: for each stage, also its `clusterSelector` and its trigger as set in the ClusterPromotion (`triggerSpec`, with the delay and, for a manual trigger, whether it is approved)
+
+The lists of clusters are not returned. Use `/profile` with the `clusterProfileName` of a stage to get them.
+
+The API returns `404` if the ClusterPromotion does not exist, and `403` if the user cannot get it.
+
+For instance:
+
+```
+http://localhost:9000/promotion?name=order-rollout
+```
+
+returns
+
+```json
+{"name":"order-rollout","deployed":{"helmCharts":2,"policyRefs":1,"kustomizationRefs":0},"currentStageName":"qa","lastPromotionTime":"2026-12-07T19:36:10Z","profileSpec":{"syncMode":"Continuous","helmCharts":[{"repositoryURL":"https://stefanprodan.github.io/podinfo","repositoryName":"podinfo","chartName":"podinfo/podinfo","chartVersion":"6.7.1","releaseName":"podinfo-order","releaseNamespace":"podinfo-order","helmChartAction":"Install"},{"repositoryURL":"https://helm.github.io/examples","repositoryName":"examples","chartName":"examples/hello-world","chartVersion":"0.1.0","releaseName":"hello-order","releaseNamespace":"hello-order","helmChartAction":"Install"}],"policyRefs":[{"namespace":"default","name":"order-config","kind":"ConfigMap"}]},"stages":[{"name":"qa","trigger":"auto","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-qa","clusterCounts":{"matching":2,"provisioned":1,"provisioning":1,"pending":0,"failed":0},"clusterSelector":{"matchLabels":{"env":"qa"}},"triggerSpec":{"auto":{"delay":"1m0s"}}},{"name":"staging","trigger":"manual","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-staging","clusterSelector":{"matchLabels":{"env":"staging"}},"triggerSpec":{"manual":{}}},{"name":"production","maxFailedClusters":0,"waitForPausedClusters":true,"clusterProfileName":"order-rollout-production","clusterSelector":{"matchLabels":{"env":"production"}}}]}
+```
+
 ### How to get token
 
 First, create a service account in the desired namespace:

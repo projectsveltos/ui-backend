@@ -22,6 +22,7 @@ rules:
 - apiGroups:
   - config.projectsveltos.io
   resources:
+  - clusterpromotions
   - clustersummaries
   verbs:
   - get
