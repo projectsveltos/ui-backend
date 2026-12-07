@@ -49,16 +49,18 @@ const (
 	promotionFailureMessage    = "helm install: timeout"
 )
 
-// ClusterPromotion is reconciled by Sveltos Enterprise, which is not part of the cluster these specs run
-// against: ui-backend only reads the ClusterPromotion, so the status the controller would write is set here.
+// ui-backend only reads ClusterPromotions, so the status of pipeline is set here. The ClusterPromotion controller
+// of the cluster these specs run against reconciles both ClusterPromotions too: it sets the current stage and
+// writes the status of every stage on its first pass. The status is therefore set only after that pass (see
+// waitForClusterPromotionFirstPass), and the specs wait for what only this file sets.
 //
-// Two ClusterPromotions only: more than two need a license. Ordered because the two instances are shared
-// by the specs.
+// Two ClusterPromotions only: more than two need a license, and the controller would not reconcile them.
+// Ordered because the two instances are shared by the specs.
 var _ = Describe("ClusterPromotion", Ordered, func() {
 	var (
 		// pipeline is a two stages promotion with a failed cluster in the staging stage
 		pipeline *configv1beta1.ClusterPromotion
-		// single is a one stage promotion without any status
+		// single is a one stage promotion
 		single *configv1beta1.ClusterPromotion
 	)
 
@@ -66,6 +68,7 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		pipeline = newPipelinePromotion()
 		Byf("Creating ClusterPromotion %s", pipeline.Name)
 		Expect(k8sClient.Create(context.TODO(), pipeline)).To(Succeed())
+		waitForClusterPromotionFirstPass(pipeline.Name)
 		setPipelinePromotionStatus(pipeline.Name)
 
 		single = newSingleStagePromotion()
@@ -85,13 +88,17 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		localPort, stopChan := portForwardToPod(uiBackendPodLabels)
 		defer close(stopChan)
 
+		// The status of pipeline is set after the ClusterPromotion is created: wait until ui-backend sees it too
 		Byf("Verifying /promotions reports both ClusterPromotions, sorted by name")
 		Eventually(func() bool {
 			result, err := getPromotions(localPort, token, "")
 			if err != nil {
 				return false
 			}
-			return promotionNamed(result, pipeline.Name) != nil && promotionNamed(result, single.Name) != nil
+			summary := promotionNamed(result, pipeline.Name)
+			return summary != nil && len(summary.Stages) > 0 &&
+				summary.Stages[0].FailureMessage == promotionFailureMessage &&
+				promotionNamed(result, single.Name) != nil
 		}, timeout, pollingInterval).Should(BeTrue())
 
 		result, err := getPromotions(localPort, token, "")
@@ -128,12 +135,12 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		// The controller has not looked at the stage yet
 		Expect(production.ClusterCounts).To(BeNil())
 
-		Byf("Verifying %s, which has no status yet", single.Name)
+		// What the controller reports for single is not checked: it is not set here
+		Byf("Verifying %s, which has one stage and no trigger", single.Name)
 		summary = promotionNamed(result, single.Name)
-		Expect(summary.CurrentStageName).To(BeEmpty())
 		Expect(summary.Stages).To(HaveLen(1))
+		Expect(summary.Stages[0].Name).To(Equal(promotionProductionStage))
 		Expect(summary.Stages[0].Trigger).To(BeEmpty())
-		Expect(summary.Stages[0].ClusterCounts).To(BeNil())
 
 		Byf("Verifying the name filter")
 		result, err = getPromotions(localPort, token, single.Name)
@@ -150,10 +157,12 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		defer close(stopChan)
 
 		var details *server.PromotionDetails
+		// The status of pipeline is set after the ClusterPromotion is created: wait until ui-backend sees it too
 		Eventually(func() bool {
 			var err error
 			details, err = getPromotion(localPort, token, pipeline.Name)
-			return err == nil
+			return err == nil && len(details.Stages) > 0 &&
+				details.Stages[0].FailureMessage == promotionFailureMessage
 		}, timeout, pollingInterval).Should(BeTrue())
 
 		Byf("Verifying what is being deployed")
@@ -303,6 +312,18 @@ func newSingleStagePromotion() *configv1beta1.ClusterPromotion {
 			},
 		},
 	}
+}
+
+// waitForClusterPromotionFirstPass waits until the ClusterPromotion controller has reconciled the ClusterPromotion
+// once. It overwrites the stages of the status on that pass, so a status set before it can be lost. After it, the
+// controller reconciles the ClusterPromotion again only when its spec changes.
+func waitForClusterPromotionFirstPass(name string) {
+	Byf("Waiting for the ClusterPromotion controller to reconcile ClusterPromotion %s", name)
+	Eventually(func() bool {
+		promotion := &configv1beta1.ClusterPromotion{}
+		err := k8sClient.Get(context.TODO(), types.NamespacedName{Name: name}, promotion)
+		return err == nil && len(promotion.Status.StagesHash) > 0
+	}, timeout, pollingInterval).Should(BeTrue())
 }
 
 // setPipelinePromotionStatus sets the status the ClusterPromotion controller would write: staging is being
