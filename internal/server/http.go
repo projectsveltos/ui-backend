@@ -594,6 +594,82 @@ var (
 		c.JSON(http.StatusOK, result)
 	}
 
+	getPromotions = func(c *gin.Context) {
+		ginLogger.V(logs.LogDebug).Info("get ClusterPromotions")
+
+		nameFilter := getPromotionFilterFromQuery(c)
+		ginLogger.V(logs.LogDebug).Info(fmt.Sprintf("filters: name %q", nameFilter))
+
+		user, groups, err := validateToken(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		manager := GetManagerInstance()
+
+		canListAll, err := manager.canGetClusterPromotions(user, groups)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+
+		result, err := manager.getPromotions(c.Request.Context(), canListAll, nameFilter, user, groups)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get ClusterPromotions %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, result)
+	}
+
+	getPromotion = func(c *gin.Context) {
+		ginLogger.V(logs.LogDebug).Info("get a ClusterPromotion")
+
+		name := c.Query("name")
+		if name == "" {
+			msg := "promotion name is required"
+			ginLogger.V(logs.LogInfo).Info(msg)
+			_ = c.AbortWithError(http.StatusBadRequest, errors.New(msg))
+			return
+		}
+
+		user, groups, err := validateToken(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		manager := GetManagerInstance()
+
+		canGet, err := manager.canGetClusterPromotion(name, user, groups)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+		if !canGet {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("user does not have permission to access resource. URI: %s", c.Request.URL))
+			abortForbidden(c, "no permissions to access this ClusterPromotion")
+			return
+		}
+
+		details, err := manager.getPromotionDetails(c.Request.Context(), name)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get ClusterPromotion %s: %v", c.Request.URL, err))
+			_ = c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+		if details == nil {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{errorKey: fmt.Sprintf("ClusterPromotion %s not found", name)})
+			return
+		}
+
+		c.JSON(http.StatusOK, details)
+	}
+
 	getEvents = func(c *gin.Context) {
 		ginLogger.V(logs.LogDebug).Info("get managed EventTriggers")
 
@@ -1382,6 +1458,10 @@ func (m *instance) start(ctx context.Context, port string, logger logr.Logger) {
 	r.PUT("/profile", updateProfile)
 	// Delete a ClusterProfile/Profile (optionally its referenced ConfigMap/Secret content too)
 	r.DELETE("/profile", deleteProfile)
+	// Return existing ClusterPromotions
+	r.GET("/promotions", getPromotions)
+	// Return details about a ClusterPromotion: spec, and where each stage is
+	r.GET("/promotion", getPromotion)
 	// Return existing events
 	r.GET("/events", getEvents)
 	// Return details about a specific EventTrigger

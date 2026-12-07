@@ -17,6 +17,7 @@ rules:
   - config.projectsveltos.io
   resources:
   - clusterprofiles
+  - clusterpromotions
   - clustersummaries
   - profiles
   verbs:

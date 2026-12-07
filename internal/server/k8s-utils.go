@@ -54,6 +54,7 @@ const (
 	resourceProfiles                     = "profiles"
 	resourceClusterSummaries             = "clustersummaries"
 	resourceEventTriggers                = "eventtriggers"
+	resourceClusterPromotions            = "clusterpromotions"
 	resourceClassifiers                  = "classifiers"
 	resourceManagementClusterClassifiers = "managementclusterclassifiers"
 )
@@ -748,6 +749,48 @@ func (m *instance) canGetEventTrigger(name, user string, groups []string) (bool,
 				Group:    eventv1beta1.GroupVersion.Group,
 				Version:  eventv1beta1.GroupVersion.Version,
 				Resource: resourceEventTriggers,
+				Name:     name,
+			},
+			User:   user,
+			Groups: groups,
+		},
+	}
+
+	canI, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(context.TODO(), sar, metav1.CreateOptions{})
+	if err != nil {
+		m.logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to check clientset permissions: %v", err))
+		return false, err
+	}
+
+	return canI.Status.Allowed, nil
+}
+
+// canGetClusterPromotions verifies whether user has permission to view all ClusterPromotions.
+func (m *instance) canGetClusterPromotions(user string, groups []string) (bool, error) {
+	return m.canGetClusterPromotionResource("", user, groups)
+}
+
+// canGetClusterPromotion returns true if user can access ClusterPromotion name
+func (m *instance) canGetClusterPromotion(name, user string, groups []string) (bool, error) {
+	return m.canGetClusterPromotionResource(name, user, groups)
+}
+
+// canGetClusterPromotionResource asks whether user can get ClusterPromotions. When name is empty, the
+// question is about any ClusterPromotion.
+func (m *instance) canGetClusterPromotionResource(name, user string, groups []string) (bool, error) {
+	clientset, err := kubernetes.NewForConfig(m.config)
+	if err != nil {
+		m.logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get clientset: %v", err))
+		return false, err
+	}
+
+	sar := &authorizationapi.SubjectAccessReview{
+		Spec: authorizationapi.SubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationapi.ResourceAttributes{
+				Verb:     verbGet,
+				Group:    configv1beta1.GroupVersion.Group,
+				Version:  configv1beta1.GroupVersion.Version,
+				Resource: resourceClusterPromotions,
 				Name:     name,
 			},
 			User:   user,
