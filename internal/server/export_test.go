@@ -368,3 +368,26 @@ var GetEventData = getEventData
 
 // EventFilters exposes eventFilters for tests.
 type EventFilters = eventFilters
+
+func (m *instance) CanGetClusterPromotions(user string, groups []string) (bool, error) {
+	return m.canGetClusterPromotions(user, groups)
+}
+func (m *instance) CanGetClusterPromotion(name, user string, groups []string) (bool, error) {
+	return m.canGetClusterPromotion(name, user, groups)
+}
+func (m *instance) GetPromotions(ctx context.Context, canListAll bool, nameFilter, user string,
+	groups []string) (*PromotionResult, error) {
+
+	return m.getPromotions(ctx, canListAll, nameFilter, user, groups)
+}
+func (m *instance) GetPromotionDetails(ctx context.Context, name string) (*PromotionDetails, error) {
+	return m.getPromotionDetails(ctx, name)
+}
+
+var GetMaxFailedClusters = getMaxFailedClusters
+
+// SetClusterSummaryStatuses sets the cached status of the ClusterSummaries, for tests.
+func (m *instance) SetClusterSummaryStatuses(statuses map[corev1.ObjectReference]ClusterProfileStatus) *instance {
+	m.clusterSummaryReport = statuses
+	return m
+}
