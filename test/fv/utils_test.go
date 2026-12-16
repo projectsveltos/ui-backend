@@ -57,6 +57,9 @@ const (
 	// get-only access (as opposed to list-everything access).
 	verbGet = "get"
 
+	// verbPatch is the RBAC verb which allows approving a stage of a ClusterPromotion
+	verbPatch = "patch"
+
 	// uiBackendNamespace and uiBackendLabelKey/uiBackendLabelValue locate the ui-backend-manager
 	// pod that the HTTP-hitting fv tests port-forward to.
 	uiBackendNamespace  = "projectsveltos"

@@ -667,7 +667,45 @@ var (
 			return
 		}
 
+		if hasStageAwaitingApproval(details.PromotionSummary.Stages) {
+			details.CanApprove, err = manager.canPatchClusterPromotion(name, user, groups)
+			if err != nil {
+				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+				_ = c.AbortWithError(http.StatusInternalServerError, err)
+				return
+			}
+		}
+
 		c.JSON(http.StatusOK, details)
+	}
+
+	approvePromotion = func(c *gin.Context) {
+		ginLogger.V(logs.LogDebug).Info("approve a stage of a ClusterPromotion")
+
+		var req ApprovePromotionRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			_ = c.AbortWithError(http.StatusBadRequest, err)
+			return
+		}
+
+		token, err := getTokenFromAuthorizationHeader(c)
+		if err != nil {
+			return // already aborted by getTokenFromAuthorizationHeader
+		}
+
+		manager := GetManagerInstance()
+		writeClient, err := manager.getImpersonatedClient(token)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		if err := approvePromotionStage(c.Request.Context(), writeClient, &req); err != nil {
+			abortPromotionWriteError(c, err)
+			return
+		}
+
+		c.Status(http.StatusNoContent)
 	}
 
 	getEvents = func(c *gin.Context) {
@@ -1462,6 +1500,8 @@ func (m *instance) start(ctx context.Context, port string, logger logr.Logger) {
 	r.GET("/promotions", getPromotions)
 	// Return details about a ClusterPromotion: spec, and where each stage is
 	r.GET("/promotion", getPromotion)
+	// Approve the manual trigger of a stage of a ClusterPromotion, as the caller
+	r.POST("/promotion/approve", approvePromotion)
 	// Return existing events
 	r.GET("/events", getEvents)
 	// Return details about a specific EventTrigger
@@ -1727,6 +1767,18 @@ func abortProfileWriteError(c *gin.Context, err error) {
 		ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("profile write failed %s: %v", c.Request.URL, err))
 		_ = c.AbortWithError(http.StatusInternalServerError, err)
 	}
+}
+
+// abortPromotionWriteError maps an error from approvePromotionStage to the appropriate HTTP status: 409 when the stage
+// is not waiting for approval or the ClusterPromotion changed, and whatever abortProfileWriteError answers for the rest.
+func abortPromotionWriteError(c *gin.Context, err error) {
+	if errors.Is(err, ErrPromotionNotAwaitingApproval) || errors.Is(err, ErrPromotionChanged) {
+		_ = c.Error(err)
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{errorKey: err.Error()})
+		return
+	}
+
+	abortProfileWriteError(c, err)
 }
 
 // abortForbidden answers 403 with the reason in the body. A caller who is not allowed to read a resource must

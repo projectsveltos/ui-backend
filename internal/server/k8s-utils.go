@@ -41,8 +41,9 @@ import (
 )
 
 const (
-	verbList = "list"
-	verbGet  = "get"
+	verbList  = "list"
+	verbGet   = "get"
+	verbPatch = "patch"
 
 	// SubjectAccessReview.Spec.ResourceAttributes.Resource must be the plural, lower-case
 	// REST resource name (the same string that appears in an RBAC rule's resources list),
@@ -778,6 +779,18 @@ func (m *instance) canGetClusterPromotion(name, user string, groups []string) (b
 // canGetClusterPromotionResource asks whether user can get ClusterPromotions. When name is empty, the
 // question is about any ClusterPromotion.
 func (m *instance) canGetClusterPromotionResource(name, user string, groups []string) (bool, error) {
+	return m.canAccessClusterPromotion(verbGet, name, user, groups)
+}
+
+// canPatchClusterPromotion returns true if user can patch ClusterPromotion name. Approving a stage of a
+// ClusterPromotion is a patch of its spec.
+func (m *instance) canPatchClusterPromotion(name, user string, groups []string) (bool, error) {
+	return m.canAccessClusterPromotion(verbPatch, name, user, groups)
+}
+
+// canAccessClusterPromotion asks whether user can perform verb on ClusterPromotions. When name is empty, the
+// question is about any ClusterPromotion.
+func (m *instance) canAccessClusterPromotion(verb, name, user string, groups []string) (bool, error) {
 	clientset, err := kubernetes.NewForConfig(m.config)
 	if err != nil {
 		m.logger.V(logs.LogInfo).Info(fmt.Sprintf("failed to get clientset: %v", err))
@@ -787,7 +800,7 @@ func (m *instance) canGetClusterPromotionResource(name, user string, groups []st
 	sar := &authorizationapi.SubjectAccessReview{
 		Spec: authorizationapi.SubjectAccessReviewSpec{
 			ResourceAttributes: &authorizationapi.ResourceAttributes{
-				Verb:     verbGet,
+				Verb:     verb,
 				Group:    configv1beta1.GroupVersion.Group,
 				Version:  configv1beta1.GroupVersion.Version,
 				Resource: resourceClusterPromotions,

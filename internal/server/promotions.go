@@ -52,6 +52,9 @@ type PromotionStageSummary struct {
 	// MaxFailedClusters is the number of clusters of this stage allowed to fail, already resolved
 	// when the stage sets a percentage.
 	MaxFailedClusters int32 `json:"maxFailedClusters"`
+	// AwaitingApproval is true when the promotion is done with this stage, nothing is left to do before moving on to the
+	// next one except the approval of the manual trigger, and nobody approved yet. Only then can the stage be approved.
+	AwaitingApproval bool `json:"awaitingApproval,omitempty"`
 	// WaitForPausedClusters tells whether the stage waits for the paused clusters it selects.
 	WaitForPausedClusters bool `json:"waitForPausedClusters"`
 	// ClusterProfileName is the name of the ClusterProfile deployed for this stage. It exists only
@@ -108,6 +111,9 @@ type PromotionStageDetails struct {
 // PromotionDetails is the response of /promotion.
 type PromotionDetails struct {
 	PromotionSummary
+	// CanApprove tells whether the caller is allowed to approve the stage which is waiting for it (see
+	// PromotionStageSummary.AwaitingApproval). It is false when no stage is waiting: the permission is not checked then.
+	CanApprove  bool                      `json:"canApprove"`
 	ProfileSpec configv1beta1.ProfileSpec `json:"profileSpec"`
 	Stages      []PromotionStageDetails   `json:"stages"`
 }
@@ -219,6 +225,7 @@ func (m *instance) newPromotionSummary(ctx context.Context, promotion *configv1b
 		stage := &promotion.Spec.Stages[i]
 		status := findStageStatus(promotion, stage.Name)
 		stages[i] = newPromotionStageSummary(promotion, stage, status, m.getStageClusterState(ctx, promotion, stage, status))
+		stages[i].AwaitingApproval = isStageAwaitingApproval(promotion, i)
 	}
 
 	return PromotionSummary{
