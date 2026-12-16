@@ -46,7 +46,13 @@ const (
 	promotionProductionStage = "production"
 
 	promotionStatusDescription = "Waiting for manual approval to move to production"
-	promotionFailureMessage    = "helm install: timeout"
+	// clusterPromotionsResource is the resource name of ClusterPromotions in an RBAC rule
+	clusterPromotionsResource = "clusterpromotions"
+	// What the ClusterPromotion controller reports once a stage waits for an approval (see awaitingApprovalDescription).
+	// The controller appends a timestamp.
+	promotionAwaitingApproval = "Paused: Awaiting Manual Approval (2026-12-16T17:53:59Z)"
+	promotionStillDeploying   = "Waiting for all clusters to be Provisioned"
+	promotionFailureMessage   = "helm install: timeout"
 )
 
 // ui-backend only reads ClusterPromotions, so the status of pipeline is set here. The ClusterPromotion controller
@@ -60,8 +66,8 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 	var (
 		// pipeline is a two stages promotion with a failed cluster in the staging stage
 		pipeline *configv1beta1.ClusterPromotion
-		// single is a one stage promotion
-		single *configv1beta1.ClusterPromotion
+		// gated is a two stages promotion: the first stage waits for an approval before the promotion moves on
+		gated *configv1beta1.ClusterPromotion
 	)
 
 	BeforeAll(func() {
@@ -71,14 +77,16 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		waitForClusterPromotionFirstPass(pipeline.Name)
 		setPipelinePromotionStatus(pipeline.Name)
 
-		single = newSingleStagePromotion()
-		Byf("Creating ClusterPromotion %s", single.Name)
-		Expect(k8sClient.Create(context.TODO(), single)).To(Succeed())
+		gated = newGatedPromotion()
+		Byf("Creating ClusterPromotion %s", gated.Name)
+		Expect(k8sClient.Create(context.TODO(), gated)).To(Succeed())
+		waitForClusterPromotionFirstPass(gated.Name)
+		setGatedPromotionStatus(gated.Name, promotionAwaitingApproval)
 	})
 
 	AfterAll(func() {
 		deleteIgnoringNotFound(pipeline)
-		deleteIgnoringNotFound(single)
+		deleteIgnoringNotFound(gated)
 	})
 
 	It("/promotions reports where each ClusterPromotion is", Label("FV"), func() {
@@ -98,7 +106,7 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 			summary := promotionNamed(result, pipeline.Name)
 			return summary != nil && len(summary.Stages) > 0 &&
 				summary.Stages[0].FailureMessage == promotionFailureMessage &&
-				promotionNamed(result, single.Name) != nil
+				promotionNamed(result, gated.Name) != nil
 		}, timeout, pollingInterval).Should(BeTrue())
 
 		result, err := getPromotions(localPort, token, "")
@@ -135,18 +143,21 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		// The controller has not looked at the stage yet
 		Expect(production.ClusterCounts).To(BeNil())
 
-		// What the controller reports for single is not checked: it is not set here
-		Byf("Verifying %s, which has one stage and no trigger", single.Name)
-		summary = promotionNamed(result, single.Name)
-		Expect(summary.Stages).To(HaveLen(1))
-		Expect(summary.Stages[0].Name).To(Equal(promotionProductionStage))
-		Expect(summary.Stages[0].Trigger).To(BeEmpty())
+		Byf("Verifying %s, whose first stage waits for an approval", gated.Name)
+		summary = promotionNamed(result, gated.Name)
+		Expect(summary.Stages).To(HaveLen(2))
+		Expect(summary.Stages[0].Name).To(Equal(promotionStagingStage))
+		Expect(summary.Stages[0].Trigger).To(Equal("manual"))
+		Expect(summary.Stages[0].AwaitingApproval).To(BeTrue())
+		Expect(summary.Stages[1].Name).To(Equal(promotionProductionStage))
+		Expect(summary.Stages[1].Trigger).To(BeEmpty())
+		Expect(summary.Stages[1].AwaitingApproval).To(BeFalse())
 
 		Byf("Verifying the name filter")
-		result, err = getPromotions(localPort, token, single.Name)
+		result, err = getPromotions(localPort, token, gated.Name)
 		Expect(err).To(BeNil())
 		Expect(result.Promotions).To(HaveLen(1))
-		Expect(result.Promotions[0].Name).To(Equal(single.Name))
+		Expect(result.Promotions[0].Name).To(Equal(gated.Name))
 	})
 
 	It("/promotion reports what is deployed and how each stage is configured", Label("FV"), func() {
@@ -207,14 +218,14 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		})).To(Succeed())
 		token := getServiceAccountToken(namespace, saName)
 
-		Byf("Granting get on ONLY ClusterPromotion %s", single.Name)
+		Byf("Granting get on ONLY ClusterPromotion %s", gated.Name)
 		clusterRole := &rbacv1.ClusterRole{
 			ObjectMeta: metav1.ObjectMeta{Name: randomString()},
 			Rules: []rbacv1.PolicyRule{
 				{
 					APIGroups:     []string{configv1beta1.GroupVersion.Group},
-					Resources:     []string{"clusterpromotions"},
-					ResourceNames: []string{single.Name},
+					Resources:     []string{clusterPromotionsResource},
+					ResourceNames: []string{gated.Name},
 					Verbs:         []string{verbGet},
 				},
 			},
@@ -233,13 +244,13 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		localPort, stopChan := portForwardToPod(uiBackendPodLabels)
 		defer close(stopChan)
 
-		Byf("Verifying /promotions includes %s and excludes %s", single.Name, pipeline.Name)
+		Byf("Verifying /promotions includes %s and excludes %s", gated.Name, pipeline.Name)
 		Eventually(func() bool {
 			result, err := getPromotions(localPort, token, "")
 			if err != nil {
 				return false
 			}
-			return promotionNamed(result, single.Name) != nil && promotionNamed(result, pipeline.Name) == nil
+			return promotionNamed(result, gated.Name) != nil && promotionNamed(result, pipeline.Name) == nil
 		}, timeout, pollingInterval).Should(BeTrue())
 
 		Byf("Verifying /promotion is forbidden for %s", pipeline.Name)
@@ -247,14 +258,128 @@ var _ = Describe("ClusterPromotion", Ordered, func() {
 		Expect(err).To(BeNil())
 		Expect(statusCode).To(Equal(http.StatusForbidden))
 
-		Byf("Verifying /promotion is allowed for %s", single.Name)
-		statusCode, err = getStatusCode(localPort, token, "/promotion?name="+single.Name)
+		Byf("Verifying /promotion is allowed for %s", gated.Name)
+		statusCode, err = getStatusCode(localPort, token, "/promotion?name="+gated.Name)
 		Expect(err).To(BeNil())
 		Expect(statusCode).To(Equal(http.StatusOK))
+	})
+
+	It("/promotion tells which stage waits for an approval and whether the caller can give it", Label("FV"), func() {
+		adminToken, cleanup := createAdminToken()
+		defer cleanup()
+		viewerToken, cleanup := createPromotionUserToken(gated.Name, verbGet)
+		defer cleanup()
+
+		localPort, stopChan := portForwardToPod(uiBackendPodLabels)
+		defer close(stopChan)
+
+		Byf("Verifying a caller with patch can approve %s", gated.Name)
+		Eventually(func() bool {
+			details, err := getPromotion(localPort, adminToken, gated.Name)
+			return err == nil && len(details.Stages) == 2 && details.Stages[0].AwaitingApproval && details.CanApprove
+		}, timeout, pollingInterval).Should(BeTrue())
+
+		Byf("Verifying a caller with get only sees the stage waiting but cannot approve it")
+		Eventually(func() bool {
+			details, err := getPromotion(localPort, viewerToken, gated.Name)
+			return err == nil && len(details.Stages) == 2 && details.Stages[0].AwaitingApproval && !details.CanApprove
+		}, timeout, pollingInterval).Should(BeTrue())
+	})
+
+	It("approves a stage as the caller, and only when the stage waits for it", Label("FV"), func() {
+		approverToken, cleanup := createPromotionUserToken(gated.Name, verbGet, verbPatch)
+		defer cleanup()
+		viewerToken, cleanup := createPromotionUserToken(gated.Name, verbGet)
+		defer cleanup()
+
+		localPort, stopChan := portForwardToPod(uiBackendPodLabels)
+		defer close(stopChan)
+
+		approve := func(token, stage string) int {
+			return postJSONWithStatus(localPort, token, http.MethodPost, "/promotion/approve",
+				server.ApprovePromotionRequest{Name: gated.Name, Stage: stage}, nil)
+		}
+
+		Byf("Verifying a caller without patch is forbidden by the API server")
+		Expect(approve(viewerToken, promotionStagingStage)).To(Equal(http.StatusForbidden))
+		Expect(isGatedStageApproved(gated.Name)).To(BeFalse())
+
+		Byf("Verifying a stage which does not exist, and the last stage, are rejected")
+		Expect(approve(approverToken, randomString())).To(Equal(http.StatusBadRequest))
+		Expect(approve(approverToken, promotionProductionStage)).To(Equal(http.StatusBadRequest))
+
+		Byf("Verifying the stage is not approved while the promotion has something else to do first")
+		setGatedPromotionStatus(gated.Name, promotionStillDeploying)
+		Eventually(func() int {
+			return approve(approverToken, promotionStagingStage)
+		}, timeout, pollingInterval).Should(Equal(http.StatusConflict))
+		Expect(isGatedStageApproved(gated.Name)).To(BeFalse())
+
+		Byf("Verifying the stage is approved once the promotion waits for it")
+		setGatedPromotionStatus(gated.Name, promotionAwaitingApproval)
+		Eventually(func() int {
+			return approve(approverToken, promotionStagingStage)
+		}, timeout, pollingInterval).Should(Equal(http.StatusNoContent))
+		Expect(isGatedStageApproved(gated.Name)).To(BeTrue())
+
+		Byf("Verifying approving again changes nothing")
+		Expect(approve(approverToken, promotionStagingStage)).To(Equal(http.StatusNoContent))
+		Expect(isGatedStageApproved(gated.Name)).To(BeTrue())
+
+		Byf("Verifying the stage is not reported as waiting anymore")
+		Eventually(func() bool {
+			details, err := getPromotion(localPort, approverToken, gated.Name)
+			return err == nil && len(details.Stages) == 2 && !details.Stages[0].AwaitingApproval && !details.CanApprove
+		}, timeout, pollingInterval).Should(BeTrue())
 	})
 })
 
 const promotionTier = 50
+
+// createPromotionUserToken returns the token of a ServiceAccount allowed verbs on the ClusterPromotion name only
+func createPromotionUserToken(promotionName string, verbs ...string) (token string, cleanup func()) {
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: randomString()}}
+	Expect(k8sClient.Create(context.TODO(), namespace)).To(Succeed())
+
+	serviceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: namespace.Name, Name: randomString()}}
+	Expect(k8sClient.Create(context.TODO(), serviceAccount)).To(Succeed())
+
+	clusterRole := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+		Rules: []rbacv1.PolicyRule{
+			{
+				APIGroups:     []string{configv1beta1.GroupVersion.Group},
+				Resources:     []string{clusterPromotionsResource},
+				ResourceNames: []string{promotionName},
+				Verbs:         verbs,
+			},
+		},
+	}
+	Expect(k8sClient.Create(context.TODO(), clusterRole)).To(Succeed())
+
+	binding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: randomString()},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: clusterRole.Name},
+		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: namespace.Name, Name: serviceAccount.Name}},
+	}
+	Expect(k8sClient.Create(context.TODO(), binding)).To(Succeed())
+
+	return getServiceAccountToken(namespace.Name, serviceAccount.Name), func() {
+		deleteIgnoringNotFound(binding)
+		deleteIgnoringNotFound(clusterRole)
+		deleteIgnoringNotFound(namespace)
+	}
+}
+
+// isGatedStageApproved returns true when the manual trigger of the first stage is approved
+func isGatedStageApproved(name string) bool {
+	promotion := &configv1beta1.ClusterPromotion{}
+	Expect(k8sClient.Get(context.TODO(), types.NamespacedName{Name: name}, promotion)).To(Succeed())
+
+	manual := promotion.Spec.Stages[0].Trigger.Manual
+
+	return manual.Approved != nil && *manual.Approved
+}
 
 func newPromotionSelector(stage string) libsveltosv1beta1.Selector {
 	return libsveltosv1beta1.Selector{
@@ -301,17 +426,42 @@ func newPipelinePromotion() *configv1beta1.ClusterPromotion {
 	}
 }
 
-// newSingleStagePromotion returns a ClusterPromotion with only one stage, which has no trigger
-func newSingleStagePromotion() *configv1beta1.ClusterPromotion {
+// newGatedPromotion returns a ClusterPromotion whose first stage has a manual trigger: the promotion does not move on
+// to the second stage until somebody approves. The delay is long, so the ClusterPromotion controller, which reconciles
+// the ClusterPromotion again when the stage is approved, does not move on and reset the approval.
+func newGatedPromotion() *configv1beta1.ClusterPromotion {
 	return &configv1beta1.ClusterPromotion{
 		ObjectMeta: metav1.ObjectMeta{Name: randomString()},
 		Spec: configv1beta1.ClusterPromotionSpec{
 			ProfileSpec: configv1beta1.ProfileSpec{SyncMode: configv1beta1.SyncModeOneTime},
 			Stages: []configv1beta1.Stage{
+				{
+					Name:            promotionStagingStage,
+					ClusterSelector: newPromotionSelector(promotionStagingStage),
+					Trigger: &configv1beta1.Trigger{
+						Manual: &configv1beta1.ManualTrigger{Delay: &metav1.Duration{Duration: time.Hour}},
+					},
+				},
 				{Name: promotionProductionStage, ClusterSelector: newPromotionSelector(promotionProductionStage)},
 			},
 		},
 	}
+}
+
+// setGatedPromotionStatus sets what the first stage of the ClusterPromotion reports as where it is
+func setGatedPromotionStatus(name, description string) {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		promotion := &configv1beta1.ClusterPromotion{}
+		Expect(k8sClient.Get(context.TODO(), types.NamespacedName{Name: name}, promotion)).To(Succeed())
+
+		promotion.Status.CurrentStageName = promotionStagingStage
+		promotion.Status.Stages = []configv1beta1.StageStatus{
+			{Name: promotionStagingStage, CurrentStatusDescription: ptr.To(description)},
+		}
+
+		return k8sClient.Status().Update(context.TODO(), promotion)
+	})
+	Expect(err).To(BeNil())
 }
 
 // waitForClusterPromotionFirstPass waits until the ClusterPromotion controller has reconciled the ClusterPromotion

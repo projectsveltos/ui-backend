@@ -384,6 +384,14 @@ func (m *instance) GetPromotionDetails(ctx context.Context, name string) (*Promo
 	return m.getPromotionDetails(ctx, name)
 }
 
+func (m *instance) CanPatchClusterPromotion(name, user string, groups []string) (bool, error) {
+	return m.canPatchClusterPromotion(name, user, groups)
+}
+
+var ApprovePromotionStage = approvePromotionStage
+
+const AwaitingApprovalDescription = awaitingApprovalDescription
+
 var GetMaxFailedClusters = getMaxFailedClusters
 
 // SetClusterSummaryStatuses sets the cached status of the ClusterSummaries, for tests.
