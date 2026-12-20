@@ -167,7 +167,7 @@ spec:
           valueFrom:
             resourceFieldRef:
               resource: limits.memory
-        image: projectsveltos/ui-backend:main
+        image: projectsveltos/ui-backend:v1.19.0
         livenessProbe:
           failureThreshold: 3
           httpGet:
