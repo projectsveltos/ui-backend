@@ -271,6 +271,18 @@ var (
 	AbortForbidden             = abortForbidden
 )
 
+var GetCompareClustersQuery = getCompareClustersQuery
+
+type ClusterQuery = clusterQuery
+
+func (q clusterQuery) Namespace() string { return q.namespace }
+
+func (q clusterQuery) Name() string { return q.name }
+
+func (q clusterQuery) ClusterType() libsveltosv1beta1.ClusterType { return q.clusterType }
+
+func (q clusterQuery) ObjectReference() *corev1.ObjectReference { return q.objectReference() }
+
 type (
 	ProfileFilters    = profileFilters
 	ClassifierFilters = classifierFilters

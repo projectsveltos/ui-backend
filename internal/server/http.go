@@ -1256,6 +1256,57 @@ var (
 		c.JSON(http.StatusOK, result)
 	}
 
+	compareClusters = func(c *gin.Context) {
+		ginLogger.V(logs.LogDebug).Info("compare two managed clusters")
+
+		first, second, includeIdentical, err := getCompareClustersQuery(c)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("invalid request %s: %v", c.Request.URL, err))
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{errorKey: err.Error()})
+			return
+		}
+		ginLogger.V(logs.LogDebug).Info(fmt.Sprintf("compare cluster %s and %s, includeIdentical %t",
+			first, second, includeIdentical))
+
+		user, groups, err := validateToken(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		manager := GetManagerInstance()
+
+		for _, cluster := range []clusterQuery{first, second} {
+			canGetCluster, err := manager.canGetCluster(cluster.namespace, cluster.name, user, groups, cluster.clusterType)
+			if err != nil {
+				ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to verify permissions %s: %v", c.Request.URL, err))
+				_ = c.AbortWithError(http.StatusInternalServerError, err)
+				return
+			}
+
+			if !canGetCluster {
+				abortForbidden(c, fmt.Sprintf("no permissions to access cluster %s/%s", cluster.namespace, cluster.name))
+				return
+			}
+		}
+
+		token, err := getTokenFromAuthorizationHeader(c)
+		if err != nil {
+			_ = c.AbortWithError(http.StatusUnauthorized, err)
+			return
+		}
+
+		result, err := mcpclient.CompareManagedClusters(c.Request.Context(), getMCPServerURL(), token,
+			first.objectReference(), second.objectReference(), includeIdentical, ginLogger)
+		if err != nil {
+			ginLogger.V(logs.LogInfo).Info(fmt.Sprintf("failed to compare clusters: %v", err))
+			abortMCPError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, result)
+	}
+
 	getDryRunChanges = func(c *gin.Context) {
 		ginLogger.V(logs.LogDebug).Info("get dryrun changes for profile+cluster")
 
@@ -1528,6 +1579,8 @@ func (m *instance) start(ctx context.Context, port string, logger logr.Logger) {
 	r.GET("/analyzeClassifierPipeline", analyzeClassifierPipeline)
 	// Return dryrun diff for a given profile+cluster pair
 	r.GET("/dryRunChanges", getDryRunChanges)
+	// Return the differences between two managed clusters
+	r.GET("/compareClusters", compareClusters)
 
 	const ten = 10
 	srv := &http.Server{
@@ -1793,7 +1846,9 @@ func abortForbidden(c *gin.Context, message string) {
 // of the generic 500 used for other failures, so the dashboard can show a clear message. If the
 // MCP server did not accept the caller's token, it responds with 401. If the caller is not
 // allowed to read what the MCP tool needed, it responds with 403. For these two the response
-// body carries the reason, so the dashboard can show it.
+// body carries the reason, so the dashboard can show it. If the MCP server refused the request
+// because the Sveltos license is missing or does not include MCP, it responds with 402 and the
+// code "license_required", so the dashboard can tell the user what is needed.
 func abortMCPError(c *gin.Context, err error) {
 	if errors.Is(err, mcpclient.ErrInvalidToken) {
 		_ = c.Error(err)
@@ -1803,6 +1858,12 @@ func abortMCPError(c *gin.Context, err error) {
 	if errors.Is(err, mcpclient.ErrForbidden) {
 		_ = c.Error(err)
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{errorKey: err.Error()})
+		return
+	}
+	if errors.Is(err, mcpclient.ErrLicenseRequired) {
+		_ = c.Error(err)
+		c.AbortWithStatusJSON(http.StatusPaymentRequired,
+			gin.H{errorKey: err.Error(), codeKey: licenseRequiredCode})
 		return
 	}
 	if errors.Is(err, mcpclient.ErrMCPServerUnavailable) {
