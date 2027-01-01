@@ -45,6 +45,10 @@ const (
 	// The MCP server reports a failed tool as text only, so this is how a denied request is
 	// told apart from any other failure.
 	forbiddenMarker = " is forbidden: "
+
+	// licenseMarker is the message every MCP tool fails with when the Sveltos license is missing,
+	// expired or does not include the MCP feature.
+	licenseMarker = "valid Sveltos license is required"
 )
 
 var (
@@ -64,6 +68,11 @@ var (
 	// --use-bearer-token, so the tool queries the API server with the caller's token). The
 	// error message says what the caller is not allowed to do.
 	ErrForbidden = errors.New("permission denied")
+
+	// ErrLicenseRequired indicates a MCP tool failed because the Sveltos license is missing,
+	// expired or does not include the MCP feature. The MCP server refuses every tool in this
+	// case, so the dashboard can tell the user what is needed instead of a generic failure.
+	ErrLicenseRequired = errors.New("a Sveltos Enterprise license that includes the MCP feature is required")
 )
 
 // bearerTokenTransport adds the caller's token to every request sent to the MCP server
@@ -112,10 +121,15 @@ func contentToString(content []mcp.Content) string {
 
 // toolError returns the error for a MCP tool that failed. If the tool failed because the caller
 // is not allowed to read a resource, the error wraps ErrForbidden and its message is the reason
-// reported by the API server, so it can be shown to the user.
+// reported by the API server, so it can be shown to the user. If it failed because of the
+// license, the error is ErrLicenseRequired.
 func toolError(toolName string, content []mcp.Content, logger logr.Logger) error {
 	text := contentToString(content)
 	logger.V(logs.LogInfo).Info(fmt.Sprintf("MCP %s returned error: %s", toolName, text))
+
+	if strings.Contains(text, licenseMarker) {
+		return ErrLicenseRequired
+	}
 
 	if strings.Contains(text, forbiddenMarker) {
 		return fmt.Errorf("%w: %s", ErrForbidden, text)

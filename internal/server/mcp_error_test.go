@@ -65,6 +65,18 @@ var _ = Describe("AbortMCPError", func() {
 		Expect(w.Body.String()).To(ContainSubstring(reason))
 	})
 
+	It("responds with 402 and the code license_required when the license is missing", func() {
+		gin.SetMode(gin.TestMode)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		server.AbortMCPError(c, fmt.Errorf("wrapped: %w", mcpclient.ErrLicenseRequired))
+
+		Expect(c.Writer.Status()).To(Equal(http.StatusPaymentRequired))
+		Expect(w.Body.String()).To(ContainSubstring(`"code":"license_required"`))
+		Expect(w.Body.String()).To(ContainSubstring(mcpclient.ErrLicenseRequired.Error()))
+	})
+
 	It("responds with 500 for any other error", func() {
 		gin.SetMode(gin.TestMode)
 		w := httptest.NewRecorder()
